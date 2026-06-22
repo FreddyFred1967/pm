@@ -19,6 +19,10 @@ class KanbanStore:
     def __init__(self, db_path: str) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # MVP constraint: a single shared connection serves all requests
+        # (check_same_thread=False). Fine for the single-user MVP, but under
+        # real write concurrency this risks "database is locked"; move to a
+        # connection-per-request (+ WAL) if concurrency grows.
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
@@ -520,6 +524,11 @@ class KanbanStore:
                 CREATE INDEX IF NOT EXISTS ix_columns_board_id
                   ON columns(board_id);
 
+                -- position is an ordering hint maintained by the application
+                -- (reads always ORDER BY position). It is intentionally NOT
+                -- declared UNIQUE: relative position shifts (e.g. "position - 1"
+                -- on delete/move) would otherwise trip a transient UNIQUE
+                -- collision mid-statement when positions are non-contiguous.
                 CREATE TABLE IF NOT EXISTS cards (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   board_id INTEGER NOT NULL,
@@ -530,8 +539,7 @@ class KanbanStore:
                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                   FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE,
-                  FOREIGN KEY (column_id) REFERENCES columns(id) ON DELETE CASCADE,
-                  UNIQUE (column_id, position)
+                  FOREIGN KEY (column_id) REFERENCES columns(id) ON DELETE CASCADE
                 );
 
                 CREATE INDEX IF NOT EXISTS ix_cards_board_id

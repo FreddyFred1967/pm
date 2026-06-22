@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Card, Column } from "@/lib/kanban";
@@ -23,10 +23,14 @@ export const KanbanColumn = ({
 }: KanbanColumnProps) => {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const [titleDraft, setTitleDraft] = useState(column.title);
+  const [syncedTitle, setSyncedTitle] = useState(column.title);
 
-  useEffect(() => {
+  // Reset the editable draft when the column title changes upstream
+  // (e.g. an AI rename), adjusting state during render rather than in an effect.
+  if (column.title !== syncedTitle) {
+    setSyncedTitle(column.title);
     setTitleDraft(column.title);
-  }, [column.title]);
+  }
 
   const commitTitle = () => {
     const nextTitle = titleDraft.trim();

@@ -22,6 +22,10 @@ NEXT_BASE_URL = os.getenv("NEXT_BASE_URL", "http://127.0.0.1:3000").rstrip("/")
 DB_PATH = os.getenv("KANBAN_DB_PATH", "/app/backend/data/kanban.db")
 AUTH_USERNAME = "user"
 AUTH_PASSWORD = "password"
+# MVP constraint: the token lives only in this process. A restart invalidates
+# all existing sessions, and running uvicorn with more than one worker would
+# break auth because each worker would mint a different token. Keep it single
+# worker; persist a shared secret if this ever needs to scale.
 ACCESS_TOKEN = secrets.token_urlsafe(32)
 
 app = FastAPI(title="Project Management MVP API")
@@ -29,6 +33,10 @@ store = KanbanStore(DB_PATH)
 ai_service = OpenRouterService()
 logger = logging.getLogger(__name__)
 chat_history_by_user: dict[str, list[dict[str, str]]] = {}
+
+# Keep only the most recent turns so prompt size, latency, and memory stay
+# bounded over a long session (each turn is one user + one assistant message).
+MAX_HISTORY_MESSAGES = 20
 
 AI_BOARD_SYSTEM_PROMPT = """
 You are an assistant that manages a kanban board.
@@ -290,7 +298,7 @@ def _compose_ai_board_messages(
             "content": "Current board JSON:\n" + json.dumps(board),
         },
     ]
-    messages.extend(session_history)
+    messages.extend(session_history[-MAX_HISTORY_MESSAGES:])
     messages.append({"role": "user", "content": user_message})
     return messages
 
@@ -345,6 +353,8 @@ async def ai_board_ops(
     session_history.append(
         {"role": "assistant", "content": structured.assistant_message.strip()}
     )
+    # Bound stored history so a long-running process does not grow unbounded.
+    del session_history[:-MAX_HISTORY_MESSAGES]
 
     return {
         "assistant_message": structured.assistant_message.strip(),
