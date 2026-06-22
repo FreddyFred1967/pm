@@ -7,6 +7,5 @@ services:
     ports:
       - "8000:8000"
     env_file:
-      - path: .env
-        required: false
+      - .env
     restart: unless-stopped

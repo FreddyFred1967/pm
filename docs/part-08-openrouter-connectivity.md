@@ -6,17 +6,17 @@ Add backend integration to call OpenRouter using model `openai/gpt-oss-120b` and
 
 ## Checklist
 
-- [ ] Add backend AI service module with OpenRouter client logic.
-- [ ] Load `OPENROUTER_API_KEY` from environment.
-- [ ] Add minimal backend route or test hook to perform prompt call.
-- [ ] Implement timeout and error mapping for failed AI calls.
-- [ ] Add logs that are safe and do not leak secrets.
+- [x] Add backend AI service module with OpenRouter client logic.
+- [x] Load `OPENROUTER_API_KEY` from environment.
+- [x] Add minimal backend route or test hook to perform prompt call.
+- [x] Implement timeout and error mapping for failed AI calls.
+- [x] Add logs that are safe and do not leak secrets.
 
 ## Tests
 
-- [ ] pytest unit test for AI service with mocked OpenRouter response.
-- [ ] Integration smoke test (manual or scripted) for prompt `2+2` with valid API key.
-- [ ] Integration negative test verifies graceful behavior when key is missing.
+- [x] pytest unit test for AI service with mocked OpenRouter response.
+- [x] Integration smoke test (manual or scripted) for prompt `2+2` with valid API key.
+- [x] Integration negative test verifies graceful behavior when key is missing.
 
 ## Success Criteria
 

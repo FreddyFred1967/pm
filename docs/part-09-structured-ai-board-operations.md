@@ -32,20 +32,20 @@ Notes:
 
 ## Checklist
 
-- [ ] Define Pydantic models for request and response schema.
-- [ ] Include board JSON, user message, and in-memory session history in AI request.
-- [ ] Keep conversation history only for active server session (no DB persistence).
-- [ ] Validate structured output strictly before mutation.
-- [ ] Apply valid operations transactionally and return updated board snapshot.
-- [ ] Return assistant text even when no operation is applied.
+- [x] Define Pydantic models for request and response schema.
+- [x] Include board JSON, user message, and in-memory session history in AI request.
+- [x] Keep conversation history only for active server session (no DB persistence).
+- [x] Validate structured output strictly before mutation.
+- [x] Apply valid operations transactionally and return updated board snapshot.
+- [x] Return assistant text even when no operation is applied.
 
 ## Tests
 
-- [ ] pytest: schema validation accepts valid responses and rejects invalid shapes.
-- [ ] pytest: each operation type mutates board correctly.
-- [ ] pytest: malformed operation payloads are rejected safely.
-- [ ] pytest: chat history resets when session restarts.
-- [ ] integration: AI response with operations updates persisted board.
+- [x] pytest: schema validation accepts valid responses and rejects invalid shapes.
+- [x] pytest: each operation type mutates board correctly.
+- [x] pytest: malformed operation payloads are rejected safely.
+- [x] pytest: chat history resets when session restarts.
+- [x] integration: AI response with operations updates persisted board.
 
 ## Success Criteria
 

@@ -26,6 +26,12 @@ describe("KanbanBoard", () => {
     vi.mocked(boardApi.createCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.deleteCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.moveCard).mockResolvedValue(boardFixture);
+    vi.mocked(boardApi.submitAIBoardPrompt).mockResolvedValue({
+      assistant_message: "Done.",
+      operations: [],
+      board: boardFixture,
+      model: "openai/gpt-oss-120b",
+    });
   });
 
   it("renders five columns", async () => {
@@ -94,5 +100,82 @@ describe("KanbanBoard", () => {
 
     expect(within(column).queryByText("New card")).not.toBeInTheDocument();
     expect(boardApi.deleteCard).toHaveBeenCalledWith("card-2", "token123");
+  });
+
+  it("shows AI loading and success messages", async () => {
+    let resolvePrompt: ((value: boardApi.AIBoardOpsResult) => void) | undefined;
+    const controlledPromise = new Promise<boardApi.AIBoardOpsResult>((resolve) => {
+      resolvePrompt = resolve;
+    });
+    vi.mocked(boardApi.submitAIBoardPrompt).mockReturnValueOnce(controlledPromise);
+
+    render(<KanbanBoard accessToken="token123" />);
+
+    const messageInput = await screen.findByLabelText("AI message");
+    await userEvent.type(messageInput, "Add a card for release notes");
+    await userEvent.click(screen.getByRole("button", { name: /send to ai/i }));
+
+    expect(await screen.findByRole("button", { name: /sending/i })).toBeDisabled();
+
+    resolvePrompt?.({
+      assistant_message: "Created task.",
+      operations: [{ type: "create_card" }],
+      board: boardFixture,
+      model: "openai/gpt-oss-120b",
+    });
+
+    expect(await screen.findByText(/created task\./i)).toBeInTheDocument();
+    expect(boardApi.submitAIBoardPrompt).toHaveBeenCalledWith(
+      "Add a card for release notes",
+      "token123"
+    );
+  });
+
+  it("shows AI error state", async () => {
+    vi.mocked(boardApi.submitAIBoardPrompt).mockRejectedValueOnce(
+      new Error("AI service request failed")
+    );
+
+    render(<KanbanBoard accessToken="token123" />);
+
+    const messageInput = await screen.findByLabelText("AI message");
+    await userEvent.type(messageInput, "Move this to done");
+    await userEvent.click(screen.getByRole("button", { name: /send to ai/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "AI service request failed"
+    );
+  });
+
+  it("refreshes board from AI operations result", async () => {
+    const aiBoard = {
+      ...boardFixture,
+      columns: [
+        {
+          ...boardFixture.columns[0],
+          cardIds: ["card-1", "card-77"],
+        },
+        ...boardFixture.columns.slice(1),
+      ],
+      cards: {
+        ...boardFixture.cards,
+        "card-77": { id: "card-77", title: "AI Task", details: "Created via AI" },
+      },
+    };
+
+    vi.mocked(boardApi.submitAIBoardPrompt).mockResolvedValueOnce({
+      assistant_message: "I added the task.",
+      operations: [{ type: "create_card", column_id: "col-backlog", title: "AI Task" }],
+      board: aiBoard,
+      model: "openai/gpt-oss-120b",
+    });
+
+    render(<KanbanBoard accessToken="token123" />);
+
+    const messageInput = await screen.findByLabelText("AI message");
+    await userEvent.type(messageInput, "Create AI Task");
+    await userEvent.click(screen.getByRole("button", { name: /send to ai/i }));
+
+    expect(await screen.findByText("AI Task")).toBeInTheDocument();
   });
 });

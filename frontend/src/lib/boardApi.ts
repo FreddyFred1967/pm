@@ -3,6 +3,24 @@ import type { BoardData } from "@/lib/kanban";
 
 type JsonLike = Record<string, unknown>;
 
+export type AIBoardOperation = {
+  type: "create_card" | "update_card" | "move_card" | "delete_card" | "rename_column";
+  column_id?: string;
+  card_id?: string;
+  title?: string;
+  details?: string;
+  target_column_id?: string;
+  target_index?: number;
+  new_title?: string;
+};
+
+export type AIBoardOpsResult = {
+  assistant_message: string;
+  operations: AIBoardOperation[];
+  board: BoardData;
+  model: string;
+};
+
 const parseErrorMessage = async (response: Response) => {
   try {
     const body = (await response.json()) as JsonLike;
@@ -107,3 +125,21 @@ export const moveCard = (
     },
     token
   );
+
+export const submitAIBoardPrompt = async (
+  message: string,
+  token?: string
+): Promise<AIBoardOpsResult> => {
+  const authToken = resolveToken(token);
+  const response = await fetch("/api/ai/board-ops", {
+    method: "POST",
+    headers: authHeaders(authToken, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ message }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+
+  return (await response.json()) as AIBoardOpsResult;
+};

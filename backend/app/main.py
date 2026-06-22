@@ -1,11 +1,21 @@
 import os
 import secrets
+import logging
+import json
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
+from app.ai_service import (
+    AIServiceMissingKeyError,
+    AIServiceResponseError,
+    AIServiceTimeoutError,
+    AIServiceUpstreamError,
+    OpenRouterService,
+)
+from app.ai_board_ops import parse_structured_ai_response
 from app.kanban_store import KanbanStore
 
 NEXT_BASE_URL = os.getenv("NEXT_BASE_URL", "http://127.0.0.1:3000").rstrip("/")
@@ -16,6 +26,36 @@ ACCESS_TOKEN = secrets.token_urlsafe(32)
 
 app = FastAPI(title="Project Management MVP API")
 store = KanbanStore(DB_PATH)
+ai_service = OpenRouterService()
+logger = logging.getLogger(__name__)
+chat_history_by_user: dict[str, list[dict[str, str]]] = {}
+
+AI_BOARD_SYSTEM_PROMPT = """
+You are an assistant that manages a kanban board.
+Always return valid JSON with this exact shape:
+{
+    "assistant_message": "string",
+    "operations": [
+        {
+            "type": "create_card | update_card | move_card | delete_card | rename_column",
+            "column_id": "string optional",
+            "card_id": "string optional",
+            "title": "string optional",
+            "details": "string optional",
+            "target_column_id": "string optional",
+            "target_index": "integer optional",
+            "new_title": "string optional"
+        }
+    ]
+}
+
+Rules:
+- assistant_message is always required and must be concise.
+- operations may be omitted or empty when no board changes are needed.
+- Use exact board ids from the provided board JSON (for example col-1, card-2).
+- Do not include any keys that are not in the schema.
+- Return JSON only, with no markdown and no code fences.
+""".strip()
 
 
 class LoginRequest(BaseModel):
@@ -48,6 +88,14 @@ class MoveCardRequest(BaseModel):
     card_id: str
     target_column_id: str
     target_index: int | None = None
+
+
+class AIPromptRequest(BaseModel):
+    prompt: str
+
+
+class AIBoardOperationsRequest(BaseModel):
+    message: str
 
 
 def _validate_bearer_token(authorization: str | None) -> None:
@@ -182,6 +230,128 @@ async def move_card(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/ai/prompt")
+async def ai_prompt(
+    payload: AIPromptRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, str]:
+    _validate_bearer_token(authorization)
+    prompt_text = payload.prompt.strip()
+    if not prompt_text:
+        raise HTTPException(status_code=400, detail="Prompt is required")
+
+    logger.info("OpenRouter prompt request received (prompt_length=%d)", len(prompt_text))
+
+    try:
+        output = await ai_service.prompt(prompt_text)
+    except AIServiceMissingKeyError as exc:
+        logger.warning("OpenRouter request rejected: missing API key")
+        raise HTTPException(
+            status_code=503,
+            detail="AI service is not configured",
+        ) from exc
+    except AIServiceTimeoutError as exc:
+        logger.warning("OpenRouter request timed out")
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out",
+        ) from exc
+    except AIServiceUpstreamError as exc:
+        logger.warning("OpenRouter upstream error: %s", str(exc))
+        raise HTTPException(
+            status_code=502,
+            detail="AI service request failed",
+        ) from exc
+    except AIServiceResponseError as exc:
+        logger.warning("OpenRouter invalid response: %s", str(exc))
+        raise HTTPException(
+            status_code=502,
+            detail="AI service returned invalid response",
+        ) from exc
+
+    return {"output": output, "model": ai_service.model}
+
+
+def _get_chat_history(username: str) -> list[dict[str, str]]:
+    return chat_history_by_user.setdefault(username, [])
+
+
+def _compose_ai_board_messages(
+    board: dict,
+    user_message: str,
+    session_history: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": AI_BOARD_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": "Current board JSON:\n" + json.dumps(board),
+        },
+    ]
+    messages.extend(session_history)
+    messages.append({"role": "user", "content": user_message})
+    return messages
+
+
+@app.post("/api/ai/board-ops")
+async def ai_board_ops(
+    payload: AIBoardOperationsRequest,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    _validate_bearer_token(authorization)
+
+    user_message = payload.message.strip()
+    if not user_message:
+        raise HTTPException(status_code=400, detail="Message is required")
+
+    board = store.get_board(AUTH_USERNAME)
+    session_history = _get_chat_history(AUTH_USERNAME)
+    ai_messages = _compose_ai_board_messages(board, user_message, session_history)
+
+    logger.info(
+        "AI board operation request received (message_length=%d, history_entries=%d)",
+        len(user_message),
+        len(session_history),
+    )
+
+    try:
+        parsed_payload = await ai_service.prompt_messages_for_json(ai_messages)
+        structured = parse_structured_ai_response(parsed_payload)
+    except AIServiceMissingKeyError as exc:
+        logger.warning("OpenRouter request rejected: missing API key")
+        raise HTTPException(status_code=503, detail="AI service is not configured") from exc
+    except AIServiceTimeoutError as exc:
+        logger.warning("OpenRouter request timed out")
+        raise HTTPException(status_code=504, detail="AI service timed out") from exc
+    except AIServiceUpstreamError as exc:
+        logger.warning("OpenRouter upstream error: %s", str(exc))
+        raise HTTPException(status_code=502, detail="AI service request failed") from exc
+    except (AIServiceResponseError, ValueError) as exc:
+        logger.warning("OpenRouter structured response error: %s", str(exc))
+        raise HTTPException(
+            status_code=502,
+            detail="AI service returned invalid structured response",
+        ) from exc
+
+    try:
+        updated_board = store.apply_ai_operations(AUTH_USERNAME, structured.operations)
+    except ValueError as exc:
+        logger.warning("AI operations rejected: %s", str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    session_history.append({"role": "user", "content": user_message})
+    session_history.append(
+        {"role": "assistant", "content": structured.assistant_message.strip()}
+    )
+
+    return {
+        "assistant_message": structured.assistant_message.strip(),
+        "operations": [operation.model_dump() for operation in structured.operations],
+        "board": updated_board,
+        "model": ai_service.model,
+    }
 
 
 @app.get("/demo", response_class=HTMLResponse)

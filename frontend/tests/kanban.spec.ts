@@ -69,3 +69,84 @@ test("logout returns user to login", async ({ page }) => {
   await page.getByRole("button", { name: /log out/i }).click();
   await expect(page.getByRole("heading", { name: "Kanban Studio Login" })).toBeVisible();
 });
+
+test("ai sidebar shows chat flow", async ({ page }) => {
+  await page.route("**/api/ai/board-ops", async (route) => {
+    const board = {
+      columns: [
+        { id: "col-1", title: "Backlog", cardIds: ["card-1"] },
+        { id: "col-2", title: "Discovery", cardIds: [] },
+        { id: "col-3", title: "In Progress", cardIds: [] },
+        { id: "col-4", title: "Review", cardIds: [] },
+        { id: "col-5", title: "Done", cardIds: [] },
+      ],
+      cards: {
+        "card-1": { id: "card-1", title: "Seed Task", details: "Seed details" },
+      },
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        assistant_message: "I updated your board.",
+        operations: [],
+        board,
+        model: "openai/gpt-oss-120b",
+      }),
+    });
+  });
+
+  await login(page);
+  await expect(page.getByTestId("ai-sidebar")).toBeVisible();
+  await page.getByLabel("AI message").fill("Summarize board status");
+  await page.getByRole("button", { name: /send to ai/i }).click();
+
+  await expect(page.getByText("Summarize board status")).toBeVisible();
+  await expect(page.getByText("I updated your board.")).toBeVisible();
+});
+
+test("ai operation updates board without reload", async ({ page }) => {
+  await page.route("**/api/ai/board-ops", async (route) => {
+    const board = {
+      columns: [
+        { id: "col-1", title: "Backlog", cardIds: ["card-1", "card-9999"] },
+        { id: "col-2", title: "Discovery", cardIds: [] },
+        { id: "col-3", title: "In Progress", cardIds: [] },
+        { id: "col-4", title: "Review", cardIds: [] },
+        { id: "col-5", title: "Done", cardIds: [] },
+      ],
+      cards: {
+        "card-1": { id: "card-1", title: "Seed Task", details: "Seed details" },
+        "card-9999": {
+          id: "card-9999",
+          title: "AI Generated E2E Task",
+          details: "Created in mocked AI response",
+        },
+      },
+    };
+
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        assistant_message: "Added AI Generated E2E Task.",
+        operations: [
+          {
+            type: "create_card",
+            column_id: "col-1",
+            title: "AI Generated E2E Task",
+            details: "Created in mocked AI response",
+          },
+        ],
+        board,
+        model: "openai/gpt-oss-120b",
+      }),
+    });
+  });
+
+  await login(page);
+  await page.getByLabel("AI message").fill("Add AI Generated E2E Task");
+  await page.getByRole("button", { name: /send to ai/i }).click();
+
+  await expect(page.getByTestId("card-card-9999")).toBeVisible();
+});

@@ -2,6 +2,14 @@ import json
 import sqlite3
 from pathlib import Path
 
+from app.ai_board_ops import (
+    CreateCardOperation,
+    DeleteCardOperation,
+    MoveCardOperation,
+    RenameColumnOperation,
+    UpdateCardOperation,
+)
+
 
 def _now_sql() -> str:
     return "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
@@ -185,6 +193,8 @@ class KanbanStore:
             )
 
         with self.conn:
+            temp_offset = 1000000
+
             # Move the card out of normal position space first to avoid UNIQUE conflicts.
             self.conn.execute(
                 """
@@ -207,10 +217,19 @@ class KanbanStore:
             self.conn.execute(
                 """
                 UPDATE cards
-                SET position = position + 1
+                SET position = position + ?
                 WHERE column_id = ? AND position >= ?
                 """,
-                (target_column_id, insert_index),
+                (temp_offset, target_column_id, insert_index),
+            )
+
+            self.conn.execute(
+                """
+                UPDATE cards
+                SET position = position - ? + 1
+                WHERE column_id = ? AND position >= ?
+                """,
+                (temp_offset, target_column_id, temp_offset),
             )
 
             self.conn.execute(
@@ -225,6 +244,237 @@ class KanbanStore:
             self._save_snapshot(board_id, "move_card")
 
         return self._build_board_state(board_id)
+
+    def apply_ai_operations(self, username: str, operations: list[object]) -> dict:
+        board_id = self._get_board_id_for_user(username)
+
+        with self.conn:
+            for operation in operations:
+                if isinstance(operation, CreateCardOperation):
+                    self._create_card_internal(
+                        board_id,
+                        operation.column_id,
+                        operation.title.strip(),
+                        operation.details.strip(),
+                    )
+                elif isinstance(operation, UpdateCardOperation):
+                    self._update_card_internal(
+                        board_id,
+                        operation.card_id,
+                        operation.title.strip() if operation.title is not None else None,
+                        operation.details.strip() if operation.details is not None else None,
+                    )
+                elif isinstance(operation, MoveCardOperation):
+                    self._move_card_internal(
+                        board_id,
+                        operation.card_id,
+                        operation.target_column_id,
+                        operation.target_index,
+                    )
+                elif isinstance(operation, DeleteCardOperation):
+                    self._delete_card_internal(board_id, operation.card_id)
+                elif isinstance(operation, RenameColumnOperation):
+                    self._rename_column_internal(
+                        board_id,
+                        operation.column_id,
+                        operation.new_title.strip(),
+                    )
+                else:
+                    raise ValueError("Unsupported AI operation")
+
+            if operations:
+                self._save_snapshot(board_id, "ai_operations")
+
+        return self._build_board_state(board_id)
+
+    def _rename_column_internal(self, board_id: int, column_ref: str, title: str) -> None:
+        column_id = self._parse_ref(column_ref, "col")
+        result = self.conn.execute(
+            f"""
+            UPDATE columns
+            SET title = ?, updated_at = {_now_sql()}
+            WHERE id = ? AND board_id = ?
+            """,
+            (title, column_id, board_id),
+        )
+        if result.rowcount == 0:
+            raise ValueError("Column not found")
+
+    def _create_card_internal(
+        self,
+        board_id: int,
+        column_ref: str,
+        title: str,
+        details: str,
+    ) -> None:
+        column_id = self._parse_ref(column_ref, "col")
+        column_row = self.conn.execute(
+            "SELECT id FROM columns WHERE id = ? AND board_id = ?",
+            (column_id, board_id),
+        ).fetchone()
+        if column_row is None:
+            raise ValueError("Column not found")
+
+        row = self.conn.execute(
+            """
+            SELECT COALESCE(MAX(position), -1) + 1 AS next_pos
+            FROM cards
+            WHERE column_id = ?
+            """,
+            (column_id,),
+        ).fetchone()
+        next_pos = int(row["next_pos"])
+
+        self.conn.execute(
+            f"""
+            INSERT INTO cards (board_id, column_id, title, details, position, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, {_now_sql()}, {_now_sql()})
+            """,
+            (board_id, column_id, title, details or "No details yet.", next_pos),
+        )
+
+    def _update_card_internal(
+        self,
+        board_id: int,
+        card_ref: str,
+        title: str | None,
+        details: str | None,
+    ) -> None:
+        card_id = self._parse_ref(card_ref, "card")
+        row = self.conn.execute(
+            "SELECT id, title, details FROM cards WHERE id = ? AND board_id = ?",
+            (card_id, board_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Card not found")
+
+        next_title = title if title is not None else row["title"]
+        next_details = details if details is not None else row["details"]
+
+        self.conn.execute(
+            f"""
+            UPDATE cards
+            SET title = ?, details = ?, updated_at = {_now_sql()}
+            WHERE id = ? AND board_id = ?
+            """,
+            (next_title, next_details, card_id, board_id),
+        )
+
+    def _delete_card_internal(self, board_id: int, card_ref: str) -> None:
+        card_id = self._parse_ref(card_ref, "card")
+
+        row = self.conn.execute(
+            "SELECT column_id, position FROM cards WHERE id = ? AND board_id = ?",
+            (card_id, board_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Card not found")
+
+        column_id = int(row["column_id"])
+        position = int(row["position"])
+
+        self.conn.execute(
+            "DELETE FROM cards WHERE id = ? AND board_id = ?",
+            (card_id, board_id),
+        )
+        self.conn.execute(
+            """
+            UPDATE cards
+            SET position = position - 1
+            WHERE column_id = ? AND position > ?
+            """,
+            (column_id, position),
+        )
+
+    def _move_card_internal(
+        self,
+        board_id: int,
+        card_ref: str,
+        target_column_ref: str,
+        target_index: int | None,
+    ) -> None:
+        card_id = self._parse_ref(card_ref, "card")
+        target_column_id = self._parse_ref(target_column_ref, "col")
+
+        target_column = self.conn.execute(
+            "SELECT id FROM columns WHERE id = ? AND board_id = ?",
+            (target_column_id, board_id),
+        ).fetchone()
+        if target_column is None:
+            raise ValueError("Column not found")
+
+        row = self.conn.execute(
+            """
+            SELECT id, column_id, position
+            FROM cards
+            WHERE id = ? AND board_id = ?
+            """,
+            (card_id, board_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Card not found")
+
+        source_column_id = int(row["column_id"])
+        source_position = int(row["position"])
+
+        count_row = self.conn.execute(
+            "SELECT COUNT(1) AS card_count FROM cards WHERE column_id = ?",
+            (target_column_id,),
+        ).fetchone()
+        card_count = int(count_row["card_count"])
+        if source_column_id == target_column_id:
+            max_index = max(0, card_count - 1)
+            insert_index = (
+                max_index if target_index is None else max(0, min(target_index, max_index))
+            )
+        else:
+            max_index = card_count
+            insert_index = (
+                max_index if target_index is None else max(0, min(target_index, max_index))
+            )
+
+        temp_offset = 1000000
+
+        self.conn.execute(
+            """
+            UPDATE cards
+            SET position = -1
+            WHERE id = ? AND board_id = ?
+            """,
+            (card_id, board_id),
+        )
+        self.conn.execute(
+            """
+            UPDATE cards
+            SET position = position - 1
+            WHERE column_id = ? AND position > ?
+            """,
+            (source_column_id, source_position),
+        )
+        self.conn.execute(
+            """
+            UPDATE cards
+            SET position = position + ?
+            WHERE column_id = ? AND position >= ?
+            """,
+            (temp_offset, target_column_id, insert_index),
+        )
+        self.conn.execute(
+            """
+            UPDATE cards
+            SET position = position - ? + 1
+            WHERE column_id = ? AND position >= ?
+            """,
+            (temp_offset, target_column_id, temp_offset),
+        )
+        self.conn.execute(
+            """
+            UPDATE cards
+            SET column_id = ?, position = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = ? AND board_id = ?
+            """,
+            (target_column_id, insert_index, card_id, board_id),
+        )
 
     def _create_schema(self) -> None:
         with self.conn:

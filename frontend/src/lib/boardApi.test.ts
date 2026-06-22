@@ -4,6 +4,7 @@ import {
   fetchBoard,
   moveCard,
   renameColumn,
+  submitAIBoardPrompt,
 } from "@/lib/boardApi";
 
 const boardFixture = {
@@ -95,5 +96,29 @@ describe("boardApi", () => {
         target_index: 0,
       })
     );
+  });
+
+  it("submits AI prompt and returns assistant message with board", async () => {
+    window.localStorage.setItem("pm_auth_token", "abc123");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        assistant_message: "Added card",
+        operations: [{ type: "create_card" }],
+        board: boardFixture,
+        model: "openai/gpt-oss-120b",
+      }),
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await submitAIBoardPrompt("Add release card");
+
+    expect(result.assistant_message).toBe("Added card");
+    expect(result.board.columns).toHaveLength(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/ai/board-ops");
+
+    const options = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(options.method).toBe("POST");
+    expect(options.body).toBe(JSON.stringify({ message: "Add release card" }));
   });
 });
