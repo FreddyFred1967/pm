@@ -25,10 +25,12 @@ import {
   renameBoard,
   renameColumn,
   submitAIBoardPrompt,
+  updateCard,
 } from "@/lib/boardApi";
-import type { BoardData, BoardSummary } from "@/lib/kanban";
+import type { BoardData, BoardSummary, CardUpdate } from "@/lib/kanban";
 import { AISidebar } from "@/components/AISidebar";
 import { BoardSwitcher } from "@/components/BoardSwitcher";
+import { CardEditor } from "@/components/CardEditor";
 
 type KanbanBoardProps = {
   accessToken: string;
@@ -50,6 +52,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatError, setChatError] = useState("");
   const [isSubmittingAI, setIsSubmittingAI] = useState(false);
@@ -262,7 +265,22 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     }
   };
 
+  const handleUpdateCard = async (cardId: string, update: CardUpdate) => {
+    setIsSaving(true);
+    setError("");
+    try {
+      const nextBoard = await updateCard(cardId, update, accessToken, boardId);
+      setBoard(nextBoard);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update card.");
+      throw err;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
+  const editingCard = editingCardId ? cardsById[editingCardId] ?? null : null;
 
   const handleAISubmit = async (message: string) => {
     setIsSubmittingAI(true);
@@ -385,6 +403,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
                     onRename={handleRenameColumn}
                     onAddCard={handleAddCard}
                     onDeleteCard={handleDeleteCard}
+                    onEditCard={setEditingCardId}
                   />
                 </div>
               ))}
@@ -407,6 +426,14 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
           </div>
         </section>
       </main>
+
+      {editingCard ? (
+        <CardEditor
+          card={editingCard}
+          onSave={handleUpdateCard}
+          onClose={() => setEditingCardId(null)}
+        />
+      ) : null}
     </div>
   );
 };

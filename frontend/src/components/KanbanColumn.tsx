@@ -12,6 +12,7 @@ type KanbanColumnProps = {
   onRename: (columnId: string, title: string) => Promise<void>;
   onAddCard: (columnId: string, title: string, details: string) => void;
   onDeleteCard: (cardId: string) => void;
+  onEditCard: (cardId: string) => void;
 };
 
 export const KanbanColumn = ({
@@ -20,6 +21,7 @@ export const KanbanColumn = ({
   onRename,
   onAddCard,
   onDeleteCard,
+  onEditCard,
 }: KanbanColumnProps) => {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const [titleDraft, setTitleDraft] = useState(column.title);
@@ -76,7 +78,12 @@ export const KanbanColumn = ({
       <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
         <SortableContext items={column.cardIds} strategy={verticalListSortingStrategy}>
           {cards.map((card) => (
-            <KanbanCard key={card.id} card={card} onDelete={onDeleteCard} />
+            <KanbanCard
+              key={card.id}
+              card={card}
+              onDelete={onDeleteCard}
+              onEdit={onEditCard}
+            />
           ))}
         </SortableContext>
         {cards.length === 0 && (

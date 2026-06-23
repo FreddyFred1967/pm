@@ -48,6 +48,13 @@ export const SendIcon = (props: SVGProps<SVGSVGElement>) => (
   </svg>
 );
 
+export const EditIcon = (props: SVGProps<SVGSVGElement>) => (
+  <svg {...baseProps} aria-hidden {...props}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5Z" />
+  </svg>
+);
+
 export const LogoutIcon = (props: SVGProps<SVGSVGElement>) => (
   <svg {...baseProps} aria-hidden {...props}>
     <path d="M15 4h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3" />

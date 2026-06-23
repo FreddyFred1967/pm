@@ -1,5 +1,5 @@
 import { getStoredToken } from "@/lib/auth";
-import type { BoardData, BoardSummary } from "@/lib/kanban";
+import type { BoardData, BoardSummary, CardUpdate } from "@/lib/kanban";
 
 type JsonLike = Record<string, unknown>;
 
@@ -167,6 +167,31 @@ export const createCard = (
     },
     token
   );
+
+export const updateCard = (
+  cardId: string,
+  update: CardUpdate,
+  token?: string,
+  boardId?: string
+) => {
+  const body: JsonLike = { card_id: cardId };
+  if (update.title !== undefined) body.title = update.title;
+  if (update.details !== undefined) body.details = update.details;
+  if (update.priority !== undefined) body.priority = update.priority;
+  if (update.dueDate !== undefined) body.due_date = update.dueDate;
+  if (update.assignee !== undefined) body.assignee = update.assignee;
+  if (update.labels !== undefined) body.labels = update.labels;
+
+  return requestBoard(
+    "/api/board/cards",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withBoard(body, boardId)),
+    },
+    token
+  );
+};
 
 export const deleteCard = (cardId: string, token?: string, boardId?: string) =>
   requestBoard(

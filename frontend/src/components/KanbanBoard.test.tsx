@@ -16,8 +16,23 @@ const boardFixture = {
     { id: "col-extra-2", title: "Extra 2", cardIds: [] },
   ],
   cards: {
-    "card-1": { id: "card-1", title: "Existing card", details: "Notes" },
+    "card-1": {
+      id: "card-1",
+      title: "Existing card",
+      details: "Notes",
+      priority: "medium" as const,
+      dueDate: "",
+      assignee: "",
+      labels: [] as string[],
+    },
   },
+};
+
+const cardDefaults = {
+  priority: "medium" as const,
+  dueDate: "",
+  assignee: "",
+  labels: [] as string[],
 };
 
 const boardsFixture = [{ id: "board-1", name: "Primary Board" }];
@@ -30,6 +45,7 @@ describe("KanbanBoard", () => {
     vi.mocked(boardApi.renameColumn).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.createCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.deleteCard).mockResolvedValue(boardFixture);
+    vi.mocked(boardApi.updateCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.moveCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.submitAIBoardPrompt).mockResolvedValue({
       assistant_message: "Done.",
@@ -72,7 +88,12 @@ describe("KanbanBoard", () => {
       ],
       cards: {
         ...boardFixture.cards,
-        "card-2": { id: "card-2", title: "New card", details: "Notes" },
+        "card-2": {
+          id: "card-2",
+          title: "New card",
+          details: "Notes",
+          ...cardDefaults,
+        },
       },
     });
     vi.mocked(boardApi.deleteCard).mockResolvedValueOnce(boardFixture);
@@ -108,6 +129,30 @@ describe("KanbanBoard", () => {
     expect(within(column).queryByText("New card")).not.toBeInTheDocument();
     expect(boardApi.deleteCard).toHaveBeenCalledWith(
       "card-2",
+      "token123",
+      "board-1"
+    );
+  });
+
+  it("edits a card's metadata through the editor", async () => {
+    render(<KanbanBoard accessToken="token123" />);
+
+    const card = await screen.findByTestId("card-card-1");
+    await userEvent.click(within(card).getByRole("button", { name: /edit existing card/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: /edit card/i });
+    await userEvent.selectOptions(within(dialog).getByLabelText("Priority"), "high");
+    await userEvent.type(within(dialog).getByLabelText("Assignee"), "Dirk");
+    await userEvent.type(within(dialog).getByLabelText("Labels"), "urgent, backend");
+    await userEvent.click(within(dialog).getByRole("button", { name: /save changes/i }));
+
+    expect(boardApi.updateCard).toHaveBeenCalledWith(
+      "card-1",
+      expect.objectContaining({
+        priority: "high",
+        assignee: "Dirk",
+        labels: ["urgent", "backend"],
+      }),
       "token123",
       "board-1"
     );
@@ -171,7 +216,12 @@ describe("KanbanBoard", () => {
       ],
       cards: {
         ...boardFixture.cards,
-        "card-77": { id: "card-77", title: "AI Task", details: "Created via AI" },
+        "card-77": {
+          id: "card-77",
+          title: "AI Task",
+          details: "Created via AI",
+          ...cardDefaults,
+        },
       },
     };
 

@@ -42,10 +42,11 @@ boards per user, richer card features, and strong test coverage.
 - [ ] Touch-friendly drag-and-drop tuning (verify on device/emulator)
 
 ### Phase 5 - Richer PM features
-- [ ] Card fields: due date, priority, labels, assignee
-- [ ] Card detail editing UI
-- [ ] Add/rename/reorder/delete columns from UI
-- [ ] Filtering / search
+- [x] Card fields: due date, priority, labels, assignee (backend + migration)
+- [x] Card detail editing UI (`CardEditor` modal, edit button on cards)
+- [x] Card metadata display (priority/labels/due/assignee on `KanbanCard`)
+- [ ] Add/delete columns from UI (rename already supported)
+- [ ] Filtering / search (by text, label, assignee, priority)
 
 ### Phase 6 - Test coverage hardening
 - [ ] Frontend unit tests for new components
