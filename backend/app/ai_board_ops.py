@@ -3,8 +3,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
+# Ignore (rather than forbid) unexpected keys: the model occasionally emits
+# stray keys that are irrelevant to the operation type (for example a made-up
+# card_id on a create_card). Dropping them keeps otherwise-valid operations
+# usable; required fields are still enforced per operation type.
 class _BaseModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
 
 class CreateCardOperation(_BaseModel):

@@ -57,6 +57,28 @@ def test_structured_schema_validation_accepts_and_rejects() -> None:
         assert False, "Expected invalid structured payload to raise ValueError"
 
 
+def test_create_card_ignores_stray_card_id() -> None:
+    # The model sometimes invents a card_id on a create_card. The extra key
+    # must be dropped rather than rejected.
+    parsed = parse_structured_ai_response(
+        {
+            "assistant_message": "Created.",
+            "operations": [
+                {
+                    "type": "create_card",
+                    "column_id": "col-1",
+                    "card_id": "card-2",
+                    "title": "New Task",
+                    "details": "Details",
+                }
+            ],
+        }
+    )
+    operation = parsed.operations[0]
+    assert operation.type == "create_card"
+    assert not hasattr(operation, "card_id")
+
+
 def test_each_operation_type_mutates_board() -> None:
     board_before = _board()
     source_column = board_before["columns"][0]

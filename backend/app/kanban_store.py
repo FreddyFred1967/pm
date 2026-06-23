@@ -9,6 +9,7 @@ from app.ai_board_ops import (
     RenameColumnOperation,
     UpdateCardOperation,
 )
+from app.security import hash_password, verify_password
 
 
 def _now_sql() -> str:
@@ -29,20 +30,81 @@ class KanbanStore:
 
     def bootstrap(self) -> None:
         self._create_schema()
+        self._migrate_schema()
         with self.conn:
-            self.conn.execute(
-                f"""
-                INSERT INTO users (username, created_at, updated_at)
-                VALUES (?, {_now_sql()}, {_now_sql()})
-                ON CONFLICT(username) DO UPDATE SET updated_at = {_now_sql()}
-                """,
-                ("user",),
-            )
+            self._ensure_user("user", "password")
             user_id = self._get_user_id("user")
             board_id = self._ensure_board(user_id)
             self._ensure_default_columns(board_id)
             self._ensure_default_cards(board_id)
             self._ensure_initial_snapshot(board_id)
+
+    def _migrate_schema(self) -> None:
+        # Older databases were created before users carried a password hash.
+        columns = {
+            row["name"]
+            for row in self.conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "password_hash" not in columns:
+            with self.conn:
+                self.conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+
+    def _ensure_user(self, username: str, password: str) -> int:
+        row = self.conn.execute(
+            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        if row is None:
+            cursor = self.conn.execute(
+                f"""
+                INSERT INTO users (username, password_hash, created_at, updated_at)
+                VALUES (?, ?, {_now_sql()}, {_now_sql()})
+                """,
+                (username, hash_password(password)),
+            )
+            return int(cursor.lastrowid)
+        if row["password_hash"] is None:
+            self.conn.execute(
+                f"UPDATE users SET password_hash = ?, updated_at = {_now_sql()} WHERE id = ?",
+                (hash_password(password), int(row["id"])),
+            )
+        return int(row["id"])
+
+    def create_user(self, username: str, password: str) -> dict:
+        with self.conn:
+            existing = self.conn.execute(
+                "SELECT id FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("Username already taken")
+
+            cursor = self.conn.execute(
+                f"""
+                INSERT INTO users (username, password_hash, created_at, updated_at)
+                VALUES (?, ?, {_now_sql()}, {_now_sql()})
+                """,
+                (username, hash_password(password)),
+            )
+            user_id = int(cursor.lastrowid)
+            board_id = self._ensure_board(user_id)
+            self._ensure_default_columns(board_id)
+            self._ensure_default_cards(board_id)
+            self._ensure_initial_snapshot(board_id)
+
+        return {"username": username}
+
+    def verify_credentials(self, username: str, password: str) -> bool:
+        row = self.conn.execute(
+            "SELECT password_hash FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        if row is None or row["password_hash"] is None:
+            return False
+        return verify_password(password, row["password_hash"])
+
+    def user_exists(self, username: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        return row is not None
 
     def get_board(self, username: str) -> dict:
         board_id = self._get_board_id_for_user(username)
@@ -492,6 +554,7 @@ class KanbanStore:
                 CREATE TABLE IF NOT EXISTS users (
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   username TEXT NOT NULL UNIQUE,
+                  password_hash TEXT,
                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                 );

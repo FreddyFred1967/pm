@@ -22,11 +22,16 @@ NEXT_BASE_URL = os.getenv("NEXT_BASE_URL", "http://127.0.0.1:3000").rstrip("/")
 DB_PATH = os.getenv("KANBAN_DB_PATH", "/app/backend/data/kanban.db")
 AUTH_USERNAME = "user"
 AUTH_PASSWORD = "password"
-# MVP constraint: the token lives only in this process. A restart invalidates
-# all existing sessions, and running uvicorn with more than one worker would
-# break auth because each worker would mint a different token. Keep it single
-# worker; persist a shared secret if this ever needs to scale.
+MIN_USERNAME_LENGTH = 3
+MIN_PASSWORD_LENGTH = 6
+# MVP constraint: sessions live only in this process. A restart invalidates all
+# existing sessions, and running uvicorn with more than one worker would break
+# auth because each worker would hold a different token map. Keep it single
+# worker; move sessions to a shared store if this ever needs to scale.
 ACCESS_TOKEN = secrets.token_urlsafe(32)
+# Maps an opaque bearer token to the authenticated username. The default user's
+# token is pre-seeded so it is usable immediately (and tests reuse it).
+session_tokens: dict[str, str] = {ACCESS_TOKEN: AUTH_USERNAME}
 
 app = FastAPI(title="Project Management MVP API")
 store = KanbanStore(DB_PATH)
@@ -57,16 +62,27 @@ Always return valid JSON with this exact shape:
     ]
 }
 
+Include only the keys relevant to each operation type:
+- create_card: column_id, title, details. Do NOT include card_id; the system assigns the id.
+- update_card: card_id, and title and/or details.
+- move_card: card_id, target_column_id, target_index (target_index optional).
+- delete_card: card_id.
+- rename_column: column_id, new_title.
+
 Rules:
 - assistant_message is always required and must be concise.
 - operations may be omitted or empty when no board changes are needed.
-- Use exact board ids from the provided board JSON (for example col-1, card-2).
-- Do not include any keys that are not in the schema.
+- Use exact ids from the provided board JSON (for example col-1, card-2). Do not invent ids.
 - Return JSON only, with no markdown and no code fences.
 """.strip()
 
 
 class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class RegisterRequest(BaseModel):
     username: str
     password: str
 
@@ -106,18 +122,20 @@ class AIBoardOperationsRequest(BaseModel):
     message: str
 
 
-def _validate_bearer_token(authorization: str | None) -> None:
+def _authenticate(authorization: str | None) -> str:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid authorization header",
         )
     token = authorization.removeprefix("Bearer ").strip()
-    if token != ACCESS_TOKEN:
+    username = session_tokens.get(token)
+    if username is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token",
         )
+    return username
 
 
 @app.on_event("startup")
@@ -135,26 +153,70 @@ async def hello() -> dict[str, str]:
     return {"message": "hello world", "service": "fastapi"}
 
 
+def _issue_token(username: str) -> str:
+    token = secrets.token_urlsafe(32)
+    session_tokens[token] = username
+    return token
+
+
+@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
+async def register(payload: RegisterRequest) -> dict[str, str]:
+    username = payload.username.strip()
+    password = payload.password
+    if len(username) < MIN_USERNAME_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Username must be at least {MIN_USERNAME_LENGTH} characters",
+        )
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters",
+        )
+    try:
+        store.create_user(username, password)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    token = _issue_token(username)
+    return {"access_token": token, "token_type": "bearer", "username": username}
+
+
 @app.post("/api/auth/login")
 async def login(payload: LoginRequest) -> dict[str, str]:
-    if payload.username != AUTH_USERNAME or payload.password != AUTH_PASSWORD:
+    username = payload.username.strip()
+    # The default user predates stored credentials; accept it directly so the
+    # seeded account always works even on a pre-existing database.
+    is_default = username == AUTH_USERNAME and payload.password == AUTH_PASSWORD
+    if not is_default and not store.verify_credentials(username, payload.password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
-    return {"access_token": ACCESS_TOKEN, "token_type": "bearer"}
+    token = _issue_token(username)
+    return {"access_token": token, "token_type": "bearer", "username": username}
+
+
+@app.post("/api/auth/logout")
+async def logout(authorization: str | None = Header(default=None)) -> dict[str, str]:
+    _authenticate(authorization)
+    token = authorization.removeprefix("Bearer ").strip()
+    # Never drop the pre-seeded default token; it is shared infrastructure.
+    if token != ACCESS_TOKEN:
+        session_tokens.pop(token, None)
+    return {"status": "logged_out"}
 
 
 @app.get("/api/auth/session")
 async def session(authorization: str | None = Header(default=None)) -> dict[str, str]:
-    _validate_bearer_token(authorization)
-    return {"status": "authenticated"}
+    username = _authenticate(authorization)
+    return {"status": "authenticated", "username": username}
 
 
 @app.get("/api/board")
 async def get_board(authorization: str | None = Header(default=None)) -> dict:
-    _validate_bearer_token(authorization)
-    return store.get_board(AUTH_USERNAME)
+    username = _authenticate(authorization)
+    return store.get_board(username)
 
 
 @app.patch("/api/board/columns/rename")
@@ -162,11 +224,11 @@ async def rename_column(
     payload: RenameColumnRequest,
     authorization: str | None = Header(default=None),
 ) -> dict:
-    _validate_bearer_token(authorization)
+    username = _authenticate(authorization)
     if not payload.title.strip():
         raise HTTPException(status_code=400, detail="Column title is required")
     try:
-        return store.rename_column(AUTH_USERNAME, payload.column_id, payload.title.strip())
+        return store.rename_column(username, payload.column_id, payload.title.strip())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -176,12 +238,12 @@ async def create_card(
     payload: CreateCardRequest,
     authorization: str | None = Header(default=None),
 ) -> dict:
-    _validate_bearer_token(authorization)
+    username = _authenticate(authorization)
     if not payload.title.strip():
         raise HTTPException(status_code=400, detail="Card title is required")
     try:
         return store.create_card(
-            AUTH_USERNAME,
+            username,
             payload.column_id,
             payload.title.strip(),
             payload.details.strip(),
@@ -195,12 +257,12 @@ async def update_card(
     payload: UpdateCardRequest,
     authorization: str | None = Header(default=None),
 ) -> dict:
-    _validate_bearer_token(authorization)
+    username = _authenticate(authorization)
     if payload.title is None and payload.details is None:
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
         return store.update_card(
-            AUTH_USERNAME,
+            username,
             payload.card_id,
             payload.title.strip() if payload.title is not None else None,
             payload.details.strip() if payload.details is not None else None,
@@ -214,9 +276,9 @@ async def delete_card(
     payload: DeleteCardRequest,
     authorization: str | None = Header(default=None),
 ) -> dict:
-    _validate_bearer_token(authorization)
+    username = _authenticate(authorization)
     try:
-        return store.delete_card(AUTH_USERNAME, payload.card_id)
+        return store.delete_card(username, payload.card_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -226,12 +288,12 @@ async def move_card(
     payload: MoveCardRequest,
     authorization: str | None = Header(default=None),
 ) -> dict:
-    _validate_bearer_token(authorization)
+    username = _authenticate(authorization)
     if payload.target_index is not None and payload.target_index < 0:
         raise HTTPException(status_code=400, detail="target_index cannot be negative")
     try:
         return store.move_card(
-            AUTH_USERNAME,
+            username,
             payload.card_id,
             payload.target_column_id,
             payload.target_index,
@@ -245,7 +307,7 @@ async def ai_prompt(
     payload: AIPromptRequest,
     authorization: str | None = Header(default=None),
 ) -> dict[str, str]:
-    _validate_bearer_token(authorization)
+    _authenticate(authorization)
     prompt_text = payload.prompt.strip()
     if not prompt_text:
         raise HTTPException(status_code=400, detail="Prompt is required")
@@ -308,14 +370,14 @@ async def ai_board_ops(
     payload: AIBoardOperationsRequest,
     authorization: str | None = Header(default=None),
 ) -> dict:
-    _validate_bearer_token(authorization)
+    username = _authenticate(authorization)
 
     user_message = payload.message.strip()
     if not user_message:
         raise HTTPException(status_code=400, detail="Message is required")
 
-    board = store.get_board(AUTH_USERNAME)
-    session_history = _get_chat_history(AUTH_USERNAME)
+    board = store.get_board(username)
+    session_history = _get_chat_history(username)
     ai_messages = _compose_ai_board_messages(board, user_message, session_history)
 
     logger.info(
@@ -344,7 +406,7 @@ async def ai_board_ops(
         ) from exc
 
     try:
-        updated_board = store.apply_ai_operations(AUTH_USERNAME, structured.operations)
+        updated_board = store.apply_ai_operations(username, structured.operations)
     except ValueError as exc:
         logger.warning("AI operations rejected: %s", str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
