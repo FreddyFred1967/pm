@@ -104,6 +104,10 @@ class UpdateCardRequest(BaseModel):
     card_id: str
     title: str | None = None
     details: str | None = None
+    priority: str | None = None
+    due_date: str | None = None
+    assignee: str | None = None
+    labels: list[str] | None = None
     board_id: str | None = None
 
 
@@ -328,7 +332,17 @@ async def update_card(
     authorization: str | None = Header(default=None),
 ) -> dict:
     username = _authenticate(authorization)
-    if payload.title is None and payload.details is None:
+    if all(
+        value is None
+        for value in (
+            payload.title,
+            payload.details,
+            payload.priority,
+            payload.due_date,
+            payload.assignee,
+            payload.labels,
+        )
+    ):
         raise HTTPException(status_code=400, detail="No fields to update")
     try:
         return store.update_card(
@@ -337,6 +351,10 @@ async def update_card(
             payload.title.strip() if payload.title is not None else None,
             payload.details.strip() if payload.details is not None else None,
             payload.board_id,
+            priority=payload.priority,
+            due_date=payload.due_date,
+            assignee=payload.assignee,
+            labels=payload.labels,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

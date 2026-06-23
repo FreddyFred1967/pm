@@ -16,6 +16,32 @@ def _now_sql() -> str:
     return "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
 
 
+VALID_PRIORITIES = ("low", "medium", "high")
+
+
+def _serialize_labels(labels: list[str]) -> str:
+    seen: set[str] = set()
+    result: list[str] = []
+    for label in labels:
+        cleaned = str(label).strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            result.append(cleaned)
+    return json.dumps(result)
+
+
+def _parse_labels(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
+
+
 class KanbanStore:
     def __init__(self, db_path: str) -> None:
         self.db_path = Path(db_path)
@@ -40,14 +66,25 @@ class KanbanStore:
             self._ensure_initial_snapshot(board_id)
 
     def _migrate_schema(self) -> None:
-        # Older databases were created before users carried a password hash.
-        columns = {
+        # Older databases predate some columns; add any that are missing.
+        self._add_column_if_missing("users", "password_hash", "TEXT")
+        self._add_column_if_missing(
+            "cards", "priority", "TEXT NOT NULL DEFAULT 'medium'"
+        )
+        self._add_column_if_missing("cards", "due_date", "TEXT NOT NULL DEFAULT ''")
+        self._add_column_if_missing("cards", "assignee", "TEXT NOT NULL DEFAULT ''")
+        self._add_column_if_missing("cards", "labels", "TEXT NOT NULL DEFAULT '[]'")
+
+    def _add_column_if_missing(self, table: str, column: str, definition: str) -> None:
+        existing = {
             row["name"]
-            for row in self.conn.execute("PRAGMA table_info(users)").fetchall()
+            for row in self.conn.execute(f"PRAGMA table_info({table})").fetchall()
         }
-        if "password_hash" not in columns:
+        if column not in existing:
             with self.conn:
-                self.conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+                self.conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                )
 
     def _ensure_user(self, username: str, password: str) -> int:
         row = self.conn.execute(
@@ -243,28 +280,56 @@ class KanbanStore:
         title: str | None,
         details: str | None,
         board_ref: str | None = None,
+        *,
+        priority: str | None = None,
+        due_date: str | None = None,
+        assignee: str | None = None,
+        labels: list[str] | None = None,
     ) -> dict:
         board_id = self._resolve_board_id(username, board_ref)
         card_id = self._parse_ref(card_ref, "card")
 
         row = self.conn.execute(
-            "SELECT id, title, details FROM cards WHERE id = ? AND board_id = ?",
+            """
+            SELECT title, details, priority, due_date, assignee, labels
+            FROM cards
+            WHERE id = ? AND board_id = ?
+            """,
             (card_id, board_id),
         ).fetchone()
         if row is None:
             raise ValueError("Card not found")
 
+        if priority is not None and priority not in VALID_PRIORITIES:
+            raise ValueError("Invalid priority")
+
         next_title = title if title is not None else row["title"]
         next_details = details if details is not None else row["details"]
+        next_priority = priority if priority is not None else row["priority"]
+        next_due_date = due_date.strip() if due_date is not None else row["due_date"]
+        next_assignee = assignee.strip() if assignee is not None else row["assignee"]
+        next_labels = (
+            _serialize_labels(labels) if labels is not None else row["labels"]
+        )
 
         with self.conn:
             self.conn.execute(
                 f"""
                 UPDATE cards
-                SET title = ?, details = ?, updated_at = {_now_sql()}
+                SET title = ?, details = ?, priority = ?, due_date = ?,
+                    assignee = ?, labels = ?, updated_at = {_now_sql()}
                 WHERE id = ? AND board_id = ?
                 """,
-                (next_title, next_details, card_id, board_id),
+                (
+                    next_title,
+                    next_details,
+                    next_priority,
+                    next_due_date,
+                    next_assignee,
+                    next_labels,
+                    card_id,
+                    board_id,
+                ),
             )
             self._save_snapshot(board_id, "update_card")
 
@@ -687,6 +752,10 @@ class KanbanStore:
                   column_id INTEGER NOT NULL,
                   title TEXT NOT NULL,
                   details TEXT NOT NULL,
+                  priority TEXT NOT NULL DEFAULT 'medium',
+                  due_date TEXT NOT NULL DEFAULT '',
+                  assignee TEXT NOT NULL DEFAULT '',
+                  labels TEXT NOT NULL DEFAULT '[]',
                   position INTEGER NOT NULL,
                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -868,7 +937,7 @@ class KanbanStore:
 
         cards_rows = self.conn.execute(
             """
-            SELECT id, column_id, title, details
+            SELECT id, column_id, title, details, priority, due_date, assignee, labels
             FROM cards
             WHERE board_id = ?
             ORDER BY column_id, position
@@ -887,6 +956,10 @@ class KanbanStore:
                 "id": card_ref,
                 "title": row["title"],
                 "details": row["details"],
+                "priority": row["priority"],
+                "dueDate": row["due_date"],
+                "assignee": row["assignee"],
+                "labels": _parse_labels(row["labels"]),
             }
             card_ids_by_column[int(row["column_id"])].append(card_ref)
 

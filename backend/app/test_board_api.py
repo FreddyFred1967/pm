@@ -121,6 +121,59 @@ def test_move_card_mutation() -> None:
     assert moved_column["cardIds"][0] == card_id
 
 
+def test_card_has_default_metadata_fields() -> None:
+    board = client.get("/api/board", headers=_auth_headers()).json()
+    card_id = _first_card_id(board)
+    card = board["cards"][card_id]
+    assert card["priority"] == "medium"
+    assert card["dueDate"] == ""
+    assert card["assignee"] == ""
+    assert card["labels"] == []
+
+
+def test_update_card_metadata_fields() -> None:
+    board = client.get("/api/board", headers=_auth_headers()).json()
+    column_id = _first_column_id(board)
+
+    created = client.post(
+        "/api/board/cards",
+        json={"column_id": column_id, "title": "Metadata card", "details": "x"},
+        headers=_auth_headers(),
+    ).json()
+    card_id = created["columns"][0]["cardIds"][-1]
+
+    updated = client.patch(
+        "/api/board/cards",
+        json={
+            "card_id": card_id,
+            "priority": "high",
+            "due_date": "2026-07-01",
+            "assignee": "Dirk",
+            "labels": ["urgent", "backend", "urgent"],
+        },
+        headers=_auth_headers(),
+    )
+    assert updated.status_code == 200
+    card = updated.json()["cards"][card_id]
+    assert card["priority"] == "high"
+    assert card["dueDate"] == "2026-07-01"
+    assert card["assignee"] == "Dirk"
+    # Duplicate labels are de-duplicated while preserving order.
+    assert card["labels"] == ["urgent", "backend"]
+
+
+def test_update_card_rejects_invalid_priority() -> None:
+    board = client.get("/api/board", headers=_auth_headers()).json()
+    card_id = _first_card_id(board)
+
+    response = client.patch(
+        "/api/board/cards",
+        json={"card_id": card_id, "priority": "urgent"},
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 400
+
+
 def test_invalid_payload_responses() -> None:
     board = client.get("/api/board", headers=_auth_headers()).json()
     column_id = _first_column_id(board)
