@@ -121,6 +121,32 @@ def test_move_card_mutation() -> None:
     assert moved_column["cardIds"][0] == card_id
 
 
+def test_add_and_delete_column() -> None:
+    before = client.get("/api/board", headers=_auth_headers()).json()
+    original_count = len(before["columns"])
+
+    added = client.post(
+        "/api/board/columns",
+        json={"title": "Blocked"},
+        headers=_auth_headers(),
+    )
+    assert added.status_code == 200
+    added_board = added.json()
+    assert len(added_board["columns"]) == original_count + 1
+    new_column = added_board["columns"][-1]
+    assert new_column["title"] == "Blocked"
+    assert new_column["cardIds"] == []
+
+    deleted = client.request(
+        "DELETE",
+        "/api/board/columns",
+        json={"column_id": new_column["id"]},
+        headers=_auth_headers(),
+    )
+    assert deleted.status_code == 200
+    assert len(deleted.json()["columns"]) == original_count
+
+
 def test_card_has_default_metadata_fields() -> None:
     board = client.get("/api/board", headers=_auth_headers()).json()
     card_id = _first_card_id(board)

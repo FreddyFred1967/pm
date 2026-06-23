@@ -93,6 +93,16 @@ class RenameColumnRequest(BaseModel):
     board_id: str | None = None
 
 
+class AddColumnRequest(BaseModel):
+    title: str
+    board_id: str | None = None
+
+
+class DeleteColumnRequest(BaseModel):
+    column_id: str
+    board_id: str | None = None
+
+
 class CreateCardRequest(BaseModel):
     column_id: str
     title: str
@@ -302,6 +312,32 @@ async def rename_column(
         return store.rename_column(
             username, payload.column_id, payload.title.strip(), payload.board_id
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/board/columns")
+async def add_column(
+    payload: AddColumnRequest,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    username = _authenticate(authorization)
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Column title is required")
+    try:
+        return store.add_column(username, payload.title.strip(), payload.board_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/board/columns")
+async def delete_column(
+    payload: DeleteColumnRequest,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    username = _authenticate(authorization)
+    try:
+        return store.delete_column(username, payload.column_id, payload.board_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

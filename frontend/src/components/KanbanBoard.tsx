@@ -15,10 +15,12 @@ import {
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
 import {
+  addColumn,
   createBoard,
   createCard,
   deleteBoard,
   deleteCard,
+  deleteColumn,
   fetchBoard,
   fetchBoards,
   moveCard as moveCardApi,
@@ -31,6 +33,7 @@ import type { BoardData, BoardSummary, CardUpdate } from "@/lib/kanban";
 import { AISidebar } from "@/components/AISidebar";
 import { BoardSwitcher } from "@/components/BoardSwitcher";
 import { CardEditor } from "@/components/CardEditor";
+import { AddColumnTile } from "@/components/AddColumnTile";
 
 type KanbanBoardProps = {
   accessToken: string;
@@ -44,6 +47,22 @@ type ChatMessage = {
 const findColumnForCard = (board: BoardData, cardId: string) =>
   board.columns.find((column) => column.cardIds.includes(cardId));
 
+const cardMatchesQuery = (
+  card: BoardData["cards"][string],
+  query: string
+) => {
+  const haystack = [
+    card.title,
+    card.details,
+    card.assignee,
+    card.priority,
+    ...card.labels,
+  ]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(query);
+};
+
 export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
   const [board, setBoard] = useState<BoardData | null>(null);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
@@ -53,6 +72,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
   const [error, setError] = useState("");
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatError, setChatError] = useState("");
   const [isSubmittingAI, setIsSubmittingAI] = useState(false);
@@ -279,6 +299,54 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     }
   };
 
+  const handleAddColumn = async (title: string) => {
+    setIsSaving(true);
+    setError("");
+    try {
+      const nextBoard = await addColumn(title, accessToken, boardId);
+      setBoard(nextBoard);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to add column.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteColumn = async (columnId: string) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm("Delete this column and all of its cards?")
+    ) {
+      return;
+    }
+    setIsSaving(true);
+    setError("");
+    try {
+      const nextBoard = await deleteColumn(columnId, accessToken, boardId);
+      setBoard(nextBoard);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to delete column.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleColumns = useMemo(() => {
+    if (!board) {
+      return [];
+    }
+    if (!normalizedQuery) {
+      return board.columns;
+    }
+    return board.columns.map((column) => ({
+      ...column,
+      cardIds: column.cardIds.filter((cardId) =>
+        cardMatchesQuery(board.cards[cardId], normalizedQuery)
+      ),
+    }));
+  }, [board, normalizedQuery]);
+
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
   const editingCard = editingCardId ? cardsById[editingCardId] ?? null : null;
 
@@ -382,6 +450,14 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
             onRename={handleRenameBoard}
             onDelete={handleDeleteBoard}
           />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search cards by title, label, assignee..."
+            aria-label="Search cards"
+            className="w-full rounded-xl border border-[var(--stroke)] bg-white px-3 py-2 text-sm outline-none focus:border-[var(--primary-blue)]"
+          />
         </header>
 
         <section className="flex flex-1 flex-col items-start gap-6 lg:flex-row">
@@ -392,7 +468,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
             onDragEnd={handleDragEnd}
           >
             <div className="flex w-full flex-1 snap-x gap-4 overflow-x-auto pb-2">
-              {board.columns.map((column) => (
+              {visibleColumns.map((column) => (
                 <div
                   key={column.id}
                   className="flex w-[80vw] shrink-0 snap-start sm:w-auto sm:min-w-[220px] sm:flex-1"
@@ -400,13 +476,18 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
                   <KanbanColumn
                     column={column}
                     cards={column.cardIds.map((cardId) => board.cards[cardId])}
+                    canDelete={board.columns.length > 1}
                     onRename={handleRenameColumn}
                     onAddCard={handleAddCard}
                     onDeleteCard={handleDeleteCard}
                     onEditCard={setEditingCardId}
+                    onDeleteColumn={handleDeleteColumn}
                   />
                 </div>
               ))}
+              <div className="flex w-[70vw] shrink-0 snap-start sm:w-[220px]">
+                <AddColumnTile onAdd={handleAddColumn} />
+              </div>
             </div>
             <DragOverlay>
               {activeCard ? (

@@ -45,8 +45,13 @@ boards per user, richer card features, and strong test coverage.
 - [x] Card fields: due date, priority, labels, assignee (backend + migration)
 - [x] Card detail editing UI (`CardEditor` modal, edit button on cards)
 - [x] Card metadata display (priority/labels/due/assignee on `KanbanCard`)
-- [ ] Add/delete columns from UI (rename already supported)
-- [ ] Filtering / search (by text, label, assignee, priority)
+- [x] Add/delete columns from UI + API (`add_column`/`delete_column`,
+      `AddColumnTile`, column delete button; rename already supported)
+- [x] Client-side search box filtering cards by text/label/assignee/priority
+- Column positions may have gaps after delete (intentional: reads order by
+  position, new columns take MAX(position)+1, avoids UNIQUE position churn).
+- Not done: column reordering (drag), per-board AI history, label/priority
+  filter dropdowns (search box covers text search for now).
 
 ### Phase 6 - Test coverage hardening
 - [ ] Frontend unit tests for new components

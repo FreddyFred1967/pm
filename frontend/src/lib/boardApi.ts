@@ -149,6 +149,32 @@ export const renameColumn = (
     token
   );
 
+export const addColumn = (title: string, token?: string, boardId?: string) =>
+  requestBoard(
+    "/api/board/columns",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withBoard({ title }, boardId)),
+    },
+    token
+  );
+
+export const deleteColumn = (
+  columnId: string,
+  token?: string,
+  boardId?: string
+) =>
+  requestBoard(
+    "/api/board/columns",
+    {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withBoard({ column_id: columnId }, boardId)),
+    },
+    token
+  );
+
 export const createCard = (
   columnId: string,
   title: string,

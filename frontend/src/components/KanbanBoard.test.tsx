@@ -46,6 +46,8 @@ describe("KanbanBoard", () => {
     vi.mocked(boardApi.createCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.deleteCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.updateCard).mockResolvedValue(boardFixture);
+    vi.mocked(boardApi.addColumn).mockResolvedValue(boardFixture);
+    vi.mocked(boardApi.deleteColumn).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.moveCard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.submitAIBoardPrompt).mockResolvedValue({
       assistant_message: "Done.",
@@ -129,6 +131,38 @@ describe("KanbanBoard", () => {
     expect(within(column).queryByText("New card")).not.toBeInTheDocument();
     expect(boardApi.deleteCard).toHaveBeenCalledWith(
       "card-2",
+      "token123",
+      "board-1"
+    );
+  });
+
+  it("filters cards with the search box", async () => {
+    render(<KanbanBoard accessToken="token123" />);
+    expect(await screen.findByText("Existing card")).toBeInTheDocument();
+
+    const search = screen.getByLabelText("Search cards");
+    await userEvent.type(search, "nothing-matches");
+    expect(screen.queryByText("Existing card")).not.toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "existing");
+    expect(screen.getByText("Existing card")).toBeInTheDocument();
+  });
+
+  it("adds a new column", async () => {
+    render(<KanbanBoard accessToken="token123" />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add column/i })
+    );
+    await userEvent.type(
+      screen.getByLabelText("New column title"),
+      "Blocked"
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^add$/i }));
+
+    expect(boardApi.addColumn).toHaveBeenCalledWith(
+      "Blocked",
       "token123",
       "board-1"
     );

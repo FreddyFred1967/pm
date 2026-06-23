@@ -1,14 +1,17 @@
 import {
+  addColumn,
   createBoard,
   createCard,
   deleteBoard,
   deleteCard,
+  deleteColumn,
   fetchBoard,
   fetchBoards,
   moveCard,
   renameBoard,
   renameColumn,
   submitAIBoardPrompt,
+  updateCard,
 } from "@/lib/boardApi";
 
 const boardFixture = {
@@ -176,6 +179,56 @@ describe("boardApi", () => {
         details: "Card",
         board_id: "board-3",
       })
+    );
+  });
+
+  it("updates a card with only the provided fields", async () => {
+    window.localStorage.setItem("pm_auth_token", "abc123");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => boardFixture,
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateCard(
+      "card-1",
+      { priority: "high", labels: ["urgent"], dueDate: "2026-07-01" },
+      undefined,
+      "board-1"
+    );
+
+    const options = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(options.method).toBe("PATCH");
+    expect(options.body).toBe(
+      JSON.stringify({
+        card_id: "card-1",
+        priority: "high",
+        due_date: "2026-07-01",
+        labels: ["urgent"],
+        board_id: "board-1",
+      })
+    );
+  });
+
+  it("adds and deletes columns", async () => {
+    window.localStorage.setItem("pm_auth_token", "abc123");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => boardFixture,
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await addColumn("Blocked", undefined, "board-1");
+    await deleteColumn("col-9", undefined, "board-1");
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/board/columns");
+    expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+    expect(fetchMock.mock.calls[0][1].body).toBe(
+      JSON.stringify({ title: "Blocked", board_id: "board-1" })
+    );
+    expect(fetchMock.mock.calls[1][1].method).toBe("DELETE");
+    expect(fetchMock.mock.calls[1][1].body).toBe(
+      JSON.stringify({ column_id: "col-9", board_id: "board-1" })
     );
   });
 

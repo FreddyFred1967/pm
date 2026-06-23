@@ -1,4 +1,5 @@
 import json
+import secrets
 import sqlite3
 from pathlib import Path
 
@@ -237,6 +238,65 @@ class KanbanStore:
             if result.rowcount == 0:
                 raise ValueError("Column not found")
             self._save_snapshot(board_id, "rename_column")
+
+        return self._build_board_state(board_id)
+
+    def add_column(
+        self, username: str, title: str, board_ref: str | None = None
+    ) -> dict:
+        board_id = self._resolve_board_id(username, board_ref)
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Column title is required")
+
+        with self.conn:
+            row = self.conn.execute(
+                """
+                SELECT COALESCE(MAX(position), -1) + 1 AS next_pos
+                FROM columns
+                WHERE board_id = ?
+                """,
+                (board_id,),
+            ).fetchone()
+            next_pos = int(row["next_pos"])
+            # stable_key is only required to be unique within the board; a random
+            # suffix avoids collisions without coordinating with existing keys.
+            stable_key = f"custom_{secrets.token_hex(4)}"
+
+            self.conn.execute(
+                f"""
+                INSERT INTO columns (board_id, stable_key, title, position, created_at, updated_at)
+                VALUES (?, ?, ?, ?, {_now_sql()}, {_now_sql()})
+                """,
+                (board_id, stable_key, clean_title, next_pos),
+            )
+            self._save_snapshot(board_id, "add_column")
+
+        return self._build_board_state(board_id)
+
+    def delete_column(
+        self, username: str, column_ref: str, board_ref: str | None = None
+    ) -> dict:
+        board_id = self._resolve_board_id(username, board_ref)
+        column_id = self._parse_ref(column_ref, "col")
+
+        with self.conn:
+            count_row = self.conn.execute(
+                "SELECT COUNT(1) AS c FROM columns WHERE board_id = ?", (board_id,)
+            ).fetchone()
+            if int(count_row["c"]) <= 1:
+                raise ValueError("Cannot delete the only column")
+
+            result = self.conn.execute(
+                "DELETE FROM columns WHERE id = ? AND board_id = ?",
+                (column_id, board_id),
+            )
+            if result.rowcount == 0:
+                raise ValueError("Column not found")
+            # Cards on the column are removed by ON DELETE CASCADE. Remaining
+            # column positions may now have a gap, which is fine: reads order by
+            # position and new columns always take MAX(position) + 1.
+            self._save_snapshot(board_id, "delete_column")
 
         return self._build_board_state(board_id)
 

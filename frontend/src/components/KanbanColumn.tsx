@@ -5,23 +5,28 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import type { Card, Column } from "@/lib/kanban";
 import { KanbanCard } from "@/components/KanbanCard";
 import { NewCardForm } from "@/components/NewCardForm";
+import { TrashIcon } from "@/components/icons";
 
 type KanbanColumnProps = {
   column: Column;
   cards: Card[];
+  canDelete: boolean;
   onRename: (columnId: string, title: string) => Promise<void>;
   onAddCard: (columnId: string, title: string, details: string) => void;
   onDeleteCard: (cardId: string) => void;
   onEditCard: (cardId: string) => void;
+  onDeleteColumn: (columnId: string) => void;
 };
 
 export const KanbanColumn = ({
   column,
   cards,
+  canDelete,
   onRename,
   onAddCard,
   onDeleteCard,
   onEditCard,
+  onDeleteColumn,
 }: KanbanColumnProps) => {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const [titleDraft, setTitleDraft] = useState(column.title);
@@ -73,6 +78,17 @@ export const KanbanColumn = ({
         <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-white px-2 text-xs font-semibold text-[var(--gray-text)]">
           {cards.length}
         </span>
+        {canDelete ? (
+          <button
+            type="button"
+            onClick={() => onDeleteColumn(column.id)}
+            aria-label={`Delete ${column.title} column`}
+            title="Delete column"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--gray-text)] transition hover:bg-red-50 hover:text-red-600"
+          >
+            <TrashIcon />
+          </button>
+        ) : null}
       </div>
 
       <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
