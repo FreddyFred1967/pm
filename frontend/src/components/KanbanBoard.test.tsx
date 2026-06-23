@@ -6,6 +6,8 @@ import * as boardApi from "@/lib/boardApi";
 vi.mock("@/lib/boardApi");
 
 const boardFixture = {
+  id: "board-1",
+  name: "Primary Board",
   columns: [
     { id: "col-backlog", title: "Backlog", cardIds: ["card-1"] },
     { id: "col-review", title: "Review", cardIds: [] },
@@ -18,9 +20,12 @@ const boardFixture = {
   },
 };
 
+const boardsFixture = [{ id: "board-1", name: "Primary Board" }];
+
 describe("KanbanBoard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(boardApi.fetchBoards).mockResolvedValue(boardsFixture);
     vi.mocked(boardApi.fetchBoard).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.renameColumn).mockResolvedValue(boardFixture);
     vi.mocked(boardApi.createCard).mockResolvedValue(boardFixture);
@@ -50,7 +55,8 @@ describe("KanbanBoard", () => {
     expect(boardApi.renameColumn).toHaveBeenCalledWith(
       "col-backlog",
       "New Name",
-      "token123"
+      "token123",
+      "board-1"
     );
   });
 
@@ -90,7 +96,8 @@ describe("KanbanBoard", () => {
       "col-backlog",
       "New card",
       "Notes",
-      "token123"
+      "token123",
+      "board-1"
     );
 
     const deleteButton = within(column).getByRole("button", {
@@ -99,7 +106,11 @@ describe("KanbanBoard", () => {
     await userEvent.click(deleteButton);
 
     expect(within(column).queryByText("New card")).not.toBeInTheDocument();
-    expect(boardApi.deleteCard).toHaveBeenCalledWith("card-2", "token123");
+    expect(boardApi.deleteCard).toHaveBeenCalledWith(
+      "card-2",
+      "token123",
+      "board-1"
+    );
   });
 
   it("shows AI loading and success messages", async () => {
@@ -127,7 +138,8 @@ describe("KanbanBoard", () => {
     expect(await screen.findByText(/created task\./i)).toBeInTheDocument();
     expect(boardApi.submitAIBoardPrompt).toHaveBeenCalledWith(
       "Add a card for release notes",
-      "token123"
+      "token123",
+      "board-1"
     );
   });
 

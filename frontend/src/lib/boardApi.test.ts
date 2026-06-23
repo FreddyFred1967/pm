@@ -1,8 +1,12 @@
 import {
+  createBoard,
   createCard,
+  deleteBoard,
   deleteCard,
   fetchBoard,
+  fetchBoards,
   moveCard,
+  renameBoard,
   renameColumn,
   submitAIBoardPrompt,
 } from "@/lib/boardApi";
@@ -94,6 +98,83 @@ describe("boardApi", () => {
         card_id: "card-1",
         target_column_id: "col-2",
         target_index: 0,
+      })
+    );
+  });
+
+  it("fetches a specific board by id and lists boards", async () => {
+    window.localStorage.setItem("pm_auth_token", "abc123");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => boardFixture } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ boards: [{ id: "board-1", name: "Primary Board" }] }),
+      } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchBoard("board-7");
+    const boards = await fetchBoards();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/board?board_id=board-7");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/boards");
+    expect(boards).toEqual([{ id: "board-1", name: "Primary Board" }]);
+  });
+
+  it("creates, renames, and deletes boards", async () => {
+    window.localStorage.setItem("pm_auth_token", "abc123");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: "board-2", name: "Marketing" }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: "board-2", name: "Growth" }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ boards: [{ id: "board-1", name: "Primary Board" }] }),
+      } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const created = await createBoard("Marketing");
+    const renamed = await renameBoard("board-2", "Growth");
+    const remaining = await deleteBoard("board-2");
+
+    expect(created).toEqual({ id: "board-2", name: "Marketing" });
+    expect(renamed).toEqual({ id: "board-2", name: "Growth" });
+    expect(remaining).toEqual([{ id: "board-1", name: "Primary Board" }]);
+
+    expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+    expect(fetchMock.mock.calls[0][1].body).toBe(
+      JSON.stringify({ name: "Marketing" })
+    );
+    expect(fetchMock.mock.calls[1][1].method).toBe("PATCH");
+    expect(fetchMock.mock.calls[2][1].method).toBe("DELETE");
+    expect(fetchMock.mock.calls[2][1].body).toBe(
+      JSON.stringify({ board_id: "board-2" })
+    );
+  });
+
+  it("includes board_id in mutations only when provided", async () => {
+    window.localStorage.setItem("pm_auth_token", "abc123");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => boardFixture,
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createCard("col-1", "New", "Card", undefined, "board-3");
+
+    const options = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(options.body).toBe(
+      JSON.stringify({
+        column_id: "col-1",
+        title: "New",
+        details: "Card",
+        board_id: "board-3",
       })
     );
   });

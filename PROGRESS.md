@@ -30,14 +30,16 @@ boards per user, richer card features, and strong test coverage.
   per-board later).
 
 ### Phase 3 - Frontend auth + board switching
-- [ ] Registration UI in AuthShell
-- [ ] Board switcher / sidebar listing boards, create/rename/delete
-- [ ] Per-board fetch wired through boardApi + kanban state
+- [x] Registration UI in AuthShell (login/register toggle, server logout)
+- [x] Board switcher listing boards, create/rename/delete (`BoardSwitcher`)
+- [x] Per-board fetch wired through boardApi + KanbanBoard state
+- [x] Unit tests for board API, BoardSwitcher; updated KanbanBoard tests
 
 ### Phase 4 - Responsive design (down to smartphone)
-- [ ] Mobile-first layout for board (horizontal scroll columns / stacked)
-- [ ] Collapsible AI sidebar + nav on small screens
-- [ ] Touch-friendly drag-and-drop and controls
+- [x] Mobile-first board layout (snap-scroll 80vw columns, stacked header)
+- [x] AI sidebar stacks below board on small screens (lg breakpoint)
+- [ ] Collapsible AI sidebar / nav drawer on small screens (further polish)
+- [ ] Touch-friendly drag-and-drop tuning (verify on device/emulator)
 
 ### Phase 5 - Richer PM features
 - [ ] Card fields: due date, priority, labels, assignee

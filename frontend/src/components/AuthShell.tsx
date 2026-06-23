@@ -2,21 +2,28 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { KanbanBoard } from "@/components/KanbanBoard";
+import { LogoutIcon } from "@/components/icons";
 import {
   clearToken,
   getStoredToken,
   login,
+  logout,
+  register,
   storeToken,
   verifySession,
 } from "@/lib/auth";
+
+type AuthMode = "login" | "register";
 
 export const AuthShell = () => {
   const [isChecking, setIsChecking] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [mode, setMode] = useState<AuthMode>("login");
   const [username, setUsername] = useState("user");
   const [password, setPassword] = useState("password");
   const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     const checkExistingSession = async () => {
@@ -41,21 +48,40 @@ export const AuthShell = () => {
     void checkExistingSession();
   }, []);
 
-  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setIsSubmitting(true);
 
     try {
-      const result = await login(username, password);
+      const result =
+        mode === "register"
+          ? await register(username.trim(), password)
+          : await login(username.trim(), password);
       storeToken(result.access_token);
       setAccessToken(result.access_token);
       setIsAuthenticated(true);
-    } catch {
-      setError("Invalid username or password.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong. Please try again."
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleLogout = () => {
+  const toggleMode = () => {
+    setError("");
+    setMode((current) => (current === "login" ? "register" : "login"));
+  };
+
+  const handleLogout = async () => {
+    const token = getStoredToken();
+    if (token) {
+      await logout(token);
+    }
     clearToken();
     if (typeof window !== "undefined") {
       window.location.reload();
@@ -75,16 +101,18 @@ export const AuthShell = () => {
       <main className="mx-auto flex min-h-screen max-w-[520px] items-center px-6">
         <section className="w-full rounded-3xl border border-[var(--stroke)] bg-white p-8 shadow-[var(--shadow)]">
           <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--gray-text)]">
-            Sign In Required
+            {mode === "register" ? "Create Account" : "Sign In Required"}
           </p>
           <h1 className="mt-3 font-display text-3xl font-semibold text-[var(--navy-dark)]">
-            Kanban Studio Login
+            {mode === "register" ? "Join Kanban Studio" : "Kanban Studio Login"}
           </h1>
           <p className="mt-3 text-sm text-[var(--gray-text)]">
-            Use the MVP credentials to continue.
+            {mode === "register"
+              ? "Pick a username and password to get your own boards."
+              : "Sign in to your account to continue."}
           </p>
 
-          <form className="mt-6 space-y-4" onSubmit={handleLogin}>
+          <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
             <label className="block text-sm font-medium text-[var(--navy-dark)]">
               Username
               <input
@@ -114,11 +142,29 @@ export const AuthShell = () => {
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-[var(--secondary-purple)] px-4 py-2 text-sm font-semibold text-white"
+              disabled={isSubmitting}
+              className="w-full rounded-xl bg-[var(--secondary-purple)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
             >
-              Sign In
+              {isSubmitting
+                ? "Please wait..."
+                : mode === "register"
+                  ? "Create Account"
+                  : "Sign In"}
             </button>
           </form>
+
+          <p className="mt-5 text-center text-sm text-[var(--gray-text)]">
+            {mode === "register"
+              ? "Already have an account?"
+              : "Need an account?"}{" "}
+            <button
+              type="button"
+              onClick={toggleMode}
+              className="font-semibold text-[var(--primary-blue)] hover:underline"
+            >
+              {mode === "register" ? "Sign in" : "Create one"}
+            </button>
+          </p>
         </section>
       </main>
     );
@@ -130,8 +176,9 @@ export const AuthShell = () => {
         <button
           type="button"
           onClick={handleLogout}
-          className="rounded-xl border border-[var(--stroke)] bg-white px-4 py-2 text-sm font-semibold text-[var(--navy-dark)] shadow-[var(--shadow)]"
+          className="flex items-center gap-2 rounded-xl border border-[var(--stroke)] bg-white px-4 py-2 text-sm font-semibold text-[var(--navy-dark)] shadow-[var(--shadow)] transition hover:text-[var(--secondary-purple)]"
         >
+          <LogoutIcon />
           Log Out
         </button>
       </div>

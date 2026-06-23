@@ -1,5 +1,5 @@
 import { getStoredToken } from "@/lib/auth";
-import type { BoardData } from "@/lib/kanban";
+import type { BoardData, BoardSummary } from "@/lib/kanban";
 
 type JsonLike = Record<string, unknown>;
 
@@ -65,16 +65,86 @@ const requestBoard = async (
   return (await response.json()) as BoardData;
 };
 
-export const fetchBoard = (token?: string) =>
-  requestBoard("/api/board", { method: "GET" }, token);
+export const fetchBoard = (boardId?: string, token?: string) => {
+  const path = boardId
+    ? `/api/board?board_id=${encodeURIComponent(boardId)}`
+    : "/api/board";
+  return requestBoard(path, { method: "GET" }, token);
+};
 
-export const renameColumn = (columnId: string, title: string, token?: string) =>
+const requestJson = async <T>(
+  path: string,
+  init: RequestInit,
+  token?: string
+): Promise<T> => {
+  const authToken = resolveToken(token);
+  const response = await fetch(path, {
+    ...init,
+    headers: authHeaders(authToken, init.headers),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+  return (await response.json()) as T;
+};
+
+export const fetchBoards = (token?: string) =>
+  requestJson<{ boards: BoardSummary[] }>(
+    "/api/boards",
+    { method: "GET" },
+    token
+  ).then((body) => body.boards);
+
+export const createBoard = (name: string, token?: string) =>
+  requestJson<BoardSummary>(
+    "/api/boards",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    },
+    token
+  );
+
+export const renameBoard = (boardId: string, name: string, token?: string) =>
+  requestJson<BoardSummary>(
+    "/api/boards/rename",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ board_id: boardId, name }),
+    },
+    token
+  );
+
+export const deleteBoard = (boardId: string, token?: string) =>
+  requestJson<{ boards: BoardSummary[] }>(
+    "/api/boards",
+    {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ board_id: boardId }),
+    },
+    token
+  ).then((body) => body.boards);
+
+// Include board_id only when a specific board is targeted so single-board
+// callers keep producing the original (board-less) request bodies.
+const withBoard = (body: JsonLike, boardId?: string): JsonLike =>
+  boardId ? { ...body, board_id: boardId } : body;
+
+export const renameColumn = (
+  columnId: string,
+  title: string,
+  token?: string,
+  boardId?: string
+) =>
   requestBoard(
     "/api/board/columns/rename",
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ column_id: columnId, title }),
+      body: JSON.stringify(withBoard({ column_id: columnId, title }, boardId)),
     },
     token
   );
@@ -83,25 +153,28 @@ export const createCard = (
   columnId: string,
   title: string,
   details: string,
-  token?: string
+  token?: string,
+  boardId?: string
 ) =>
   requestBoard(
     "/api/board/cards",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ column_id: columnId, title, details }),
+      body: JSON.stringify(
+        withBoard({ column_id: columnId, title, details }, boardId)
+      ),
     },
     token
   );
 
-export const deleteCard = (cardId: string, token?: string) =>
+export const deleteCard = (cardId: string, token?: string, boardId?: string) =>
   requestBoard(
     "/api/board/cards",
     {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ card_id: cardId }),
+      body: JSON.stringify(withBoard({ card_id: cardId }, boardId)),
     },
     token
   );
@@ -110,31 +183,38 @@ export const moveCard = (
   cardId: string,
   targetColumnId: string,
   targetIndex: number,
-  token?: string
+  token?: string,
+  boardId?: string
 ) =>
   requestBoard(
     "/api/board/cards/move",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        card_id: cardId,
-        target_column_id: targetColumnId,
-        target_index: targetIndex,
-      }),
+      body: JSON.stringify(
+        withBoard(
+          {
+            card_id: cardId,
+            target_column_id: targetColumnId,
+            target_index: targetIndex,
+          },
+          boardId
+        )
+      ),
     },
     token
   );
 
 export const submitAIBoardPrompt = async (
   message: string,
-  token?: string
+  token?: string,
+  boardId?: string
 ): Promise<AIBoardOpsResult> => {
   const authToken = resolveToken(token);
   const response = await fetch("/api/ai/board-ops", {
     method: "POST",
     headers: authHeaders(authToken, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(withBoard({ message }, boardId)),
   });
 
   if (!response.ok) {

@@ -1,5 +1,6 @@
 "use client";
 
+import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
@@ -14,15 +15,20 @@ import {
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
 import {
+  createBoard,
   createCard,
+  deleteBoard,
   deleteCard,
   fetchBoard,
+  fetchBoards,
   moveCard as moveCardApi,
+  renameBoard,
   renameColumn,
   submitAIBoardPrompt,
 } from "@/lib/boardApi";
-import type { BoardData } from "@/lib/kanban";
+import type { BoardData, BoardSummary } from "@/lib/kanban";
 import { AISidebar } from "@/components/AISidebar";
+import { BoardSwitcher } from "@/components/BoardSwitcher";
 
 type KanbanBoardProps = {
   accessToken: string;
@@ -38,6 +44,8 @@ const findColumnForCard = (board: BoardData, cardId: string) =>
 
 export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
   const [board, setBoard] = useState<BoardData | null>(null);
+  const [boards, setBoards] = useState<BoardSummary[]>([]);
+  const [currentBoardId, setCurrentBoardId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
@@ -52,14 +60,45 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     })
   );
 
+  // Load the user's board list once, then select the first board.
   useEffect(() => {
+    let cancelled = false;
+
+    const loadBoards = async () => {
+      try {
+        const summaries = await fetchBoards(accessToken);
+        if (cancelled) {
+          return;
+        }
+        setBoards(summaries);
+        setCurrentBoardId((existing) => existing ?? summaries[0]?.id ?? null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Unable to load boards.");
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void loadBoards();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken]);
+
+  // Load the selected board's contents whenever the selection changes.
+  useEffect(() => {
+    if (!currentBoardId) {
+      return;
+    }
     let cancelled = false;
 
     const loadBoard = async () => {
       setIsLoading(true);
       setError("");
       try {
-        const nextBoard = await fetchBoard(accessToken);
+        const nextBoard = await fetchBoard(currentBoardId, accessToken);
         if (!cancelled) {
           setBoard(nextBoard);
         }
@@ -79,7 +118,9 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     return () => {
       cancelled = true;
     };
-  }, [accessToken]);
+  }, [accessToken, currentBoardId]);
+
+  const boardId = currentBoardId ?? undefined;
 
   const cardsById = useMemo(() => board?.cards ?? {}, [board]);
 
@@ -110,7 +151,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
 
     setIsSaving(true);
     setError("");
-    void moveCardApi(activeCardId, targetColumn.id, targetIndex, accessToken)
+    void moveCardApi(activeCardId, targetColumn.id, targetIndex, accessToken, boardId)
       .then((nextBoard) => {
         setBoard(nextBoard);
       })
@@ -129,7 +170,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     setIsSaving(true);
     setError("");
     try {
-      const nextBoard = await renameColumn(columnId, title, accessToken);
+      const nextBoard = await renameColumn(columnId, title, accessToken, boardId);
       setBoard(nextBoard);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to rename column.");
@@ -142,7 +183,13 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     setIsSaving(true);
     setError("");
     try {
-      const nextBoard = await createCard(columnId, title, details, accessToken);
+      const nextBoard = await createCard(
+        columnId,
+        title,
+        details,
+        accessToken,
+        boardId
+      );
       setBoard(nextBoard);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to add card.");
@@ -155,12 +202,63 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     setIsSaving(true);
     setError("");
     try {
-      const nextBoard = await deleteCard(cardId, accessToken);
+      const nextBoard = await deleteCard(cardId, accessToken, boardId);
       setBoard(nextBoard);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to remove card.");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSelectBoard = (nextBoardId: string) => {
+    if (nextBoardId === currentBoardId) {
+      return;
+    }
+    setChatMessages([]);
+    setChatError("");
+    setCurrentBoardId(nextBoardId);
+  };
+
+  const handleCreateBoard = async (name: string) => {
+    setError("");
+    try {
+      const created = await createBoard(name, accessToken);
+      setBoards((current) => [...current, created]);
+      handleSelectBoard(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create board.");
+    }
+  };
+
+  const handleRenameBoard = async (targetBoardId: string, name: string) => {
+    setError("");
+    try {
+      const updated = await renameBoard(targetBoardId, name, accessToken);
+      setBoards((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setBoard((current) =>
+        current && current.id === updated.id
+          ? { ...current, name: updated.name }
+          : current
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to rename board.");
+    }
+  };
+
+  const handleDeleteBoard = async (targetBoardId: string) => {
+    setError("");
+    try {
+      const remaining = await deleteBoard(targetBoardId, accessToken);
+      setBoards(remaining);
+      if (targetBoardId === currentBoardId) {
+        setChatMessages([]);
+        setCurrentBoardId(remaining[0]?.id ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to delete board.");
     }
   };
 
@@ -171,7 +269,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
     setChatError("");
     setChatMessages((current) => [...current, { role: "user", content: message }]);
     try {
-      const result = await submitAIBoardPrompt(message, accessToken);
+      const result = await submitAIBoardPrompt(message, accessToken, boardId);
       setBoard(result.board);
       setChatMessages((current) => [
         ...current,
@@ -186,6 +284,11 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
       setIsSubmittingAI(false);
     }
   };
+
+  const totalCards = useMemo(
+    () => (board ? Object.keys(board.cards).length : 0),
+    [board]
+  );
 
   if (isLoading) {
     return (
@@ -215,81 +318,86 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
       <div className="pointer-events-none absolute left-0 top-0 h-[420px] w-[420px] -translate-x-1/3 -translate-y-1/3 rounded-full bg-[radial-gradient(circle,_rgba(32,157,215,0.25)_0%,_rgba(32,157,215,0.05)_55%,_transparent_70%)]" />
       <div className="pointer-events-none absolute bottom-0 right-0 h-[520px] w-[520px] translate-x-1/4 translate-y-1/4 rounded-full bg-[radial-gradient(circle,_rgba(117,57,145,0.18)_0%,_rgba(117,57,145,0.05)_55%,_transparent_75%)]" />
 
-      <main className="relative mx-auto flex min-h-screen max-w-[1600px] flex-col gap-8 px-6 pb-16 pt-12 lg:gap-10">
-        <header className="flex flex-col gap-6 rounded-[32px] border border-[var(--stroke)] bg-white/80 p-8 shadow-[var(--shadow)] backdrop-blur">
-          <div className="flex flex-wrap items-start justify-between gap-6">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.35em] text-[var(--gray-text)]">
-                Single Board Kanban
-              </p>
-              <h1 className="mt-3 font-display text-4xl font-semibold text-[var(--navy-dark)]">
-                Kanban Studio
+      <main className="relative mx-auto flex min-h-screen max-w-[1600px] flex-col gap-6 px-4 pb-12 pt-8 sm:px-6 sm:pt-10">
+        <header className="flex flex-col gap-4 rounded-2xl border border-[var(--stroke)] bg-white/80 px-4 py-4 shadow-[var(--shadow)] backdrop-blur sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 pr-0 sm:pr-32">
+            <div className="flex items-baseline gap-4">
+              <h1 className="font-display text-xl font-semibold text-[var(--navy-dark)] sm:text-2xl">
+                {board.name || "Kanban Studio"}
               </h1>
-              <p className="mt-3 max-w-xl text-sm leading-6 text-[var(--gray-text)]">
-                Keep momentum visible. Rename columns, drag cards between stages,
-                and capture quick notes without getting buried in settings.
+              <p className="hidden text-sm text-[var(--gray-text)] lg:block">
+                Drag cards between stages and keep momentum visible.
               </p>
+            </div>
+            <div className="flex items-center gap-3">
               {error ? (
-                <p className="mt-3 text-sm text-red-600" role="alert">
+                <p className="text-sm text-red-600" role="alert">
                   {error}
                 </p>
               ) : null}
-            </div>
-            <div className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] px-5 py-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--gray-text)]">
-                Focus
-              </p>
-              <p className="mt-2 text-lg font-semibold text-[var(--primary-blue)]">
-                One board. Five columns. Zero clutter.
-              </p>
-              <p className="mt-2 text-xs font-semibold uppercase tracking-[0.18em] text-[var(--gray-text)]">
-                {isSaving ? "Saving..." : "Synced"}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            {board.columns.map((column) => (
-              <div
-                key={column.id}
-                className="flex items-center gap-2 rounded-full border border-[var(--stroke)] px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-[var(--navy-dark)]"
+              <span className="rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--gray-text)]">
+                {totalCards} cards
+              </span>
+              <span
+                className={clsx(
+                  "flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold",
+                  isSaving
+                    ? "bg-[var(--accent-yellow)]/15 text-[var(--accent-yellow)]"
+                    : "bg-[var(--primary-blue)]/10 text-[var(--primary-blue)]"
+                )}
               >
-                <span className="h-2 w-2 rounded-full bg-[var(--accent-yellow)]" />
-                {column.title}
-              </div>
-            ))}
+                <span
+                  className={clsx(
+                    "h-2 w-2 rounded-full",
+                    isSaving ? "bg-[var(--accent-yellow)]" : "bg-[var(--primary-blue)]"
+                  )}
+                />
+                {isSaving ? "Saving..." : "Synced"}
+              </span>
+            </div>
           </div>
+          <BoardSwitcher
+            boards={boards}
+            currentBoardId={currentBoardId}
+            onSelect={handleSelectBoard}
+            onCreate={handleCreateBoard}
+            onRename={handleRenameBoard}
+            onDelete={handleDeleteBoard}
+          />
         </header>
 
-        <section className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div>
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCorners}
-              onDragStart={handleDragStart}
-              onDragEnd={handleDragEnd}
-            >
-              <section className="grid gap-6 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
-                {board.columns.map((column) => (
+        <section className="flex flex-1 flex-col items-start gap-6 lg:flex-row">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCorners}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+          >
+            <div className="flex w-full flex-1 snap-x gap-4 overflow-x-auto pb-2">
+              {board.columns.map((column) => (
+                <div
+                  key={column.id}
+                  className="flex w-[80vw] shrink-0 snap-start sm:w-auto sm:min-w-[220px] sm:flex-1"
+                >
                   <KanbanColumn
-                    key={column.id}
                     column={column}
                     cards={column.cardIds.map((cardId) => board.cards[cardId])}
                     onRename={handleRenameColumn}
                     onAddCard={handleAddCard}
                     onDeleteCard={handleDeleteCard}
                   />
-                ))}
-              </section>
-              <DragOverlay>
-                {activeCard ? (
-                  <div className="w-[260px]">
-                    <KanbanCardPreview card={activeCard} />
-                  </div>
-                ) : null}
-              </DragOverlay>
-            </DndContext>
-          </div>
-          <div className="lg:sticky lg:top-6">
+                </div>
+              ))}
+            </div>
+            <DragOverlay>
+              {activeCard ? (
+                <div className="w-[240px]">
+                  <KanbanCardPreview card={activeCard} />
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+          <div className="w-full shrink-0 lg:sticky lg:top-6 lg:w-[340px]">
             <AISidebar
               messages={chatMessages}
               isSubmitting={isSubmittingAI}

@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { SendIcon, SparkleIcon } from "@/components/icons";
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -38,13 +39,18 @@ export const AISidebar = ({
       data-testid="ai-sidebar"
     >
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--gray-text)]">
-            AI Assistant
-          </p>
-          <h2 className="mt-2 font-display text-2xl font-semibold text-[var(--navy-dark)]">
-            Chat and Update Board
-          </h2>
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--secondary-purple)]/10 text-[var(--secondary-purple)]">
+            <SparkleIcon width={20} height={20} />
+          </span>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--gray-text)]">
+              AI Assistant
+            </p>
+            <h2 className="font-display text-lg font-semibold text-[var(--navy-dark)]">
+              Update Board
+            </h2>
+          </div>
         </div>
         <span className="rounded-full bg-[var(--surface)] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--gray-text)]">
           {isSubmitting ? "Working" : "Ready"}
@@ -97,9 +103,10 @@ export const AISidebar = ({
         </label>
         <button
           type="submit"
-          className="w-full rounded-xl bg-[var(--secondary-purple)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--secondary-purple)] px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-60"
           disabled={isSubmitting || !draft.trim()}
         >
+          <SendIcon width={16} height={16} />
           {isSubmitting ? "Sending..." : "Send to AI"}
         </button>
       </form>
