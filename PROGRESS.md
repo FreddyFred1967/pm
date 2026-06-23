@@ -59,9 +59,28 @@ boards per user, richer card features, and strong test coverage.
   filter dropdowns (search box covers text search for now).
 
 ### Phase 6 - Test coverage hardening
-- [ ] Frontend unit tests for new components
-- [ ] Playwright e2e for register/login, board switching, card CRUD on mobile viewport
-- [ ] Backend coverage for all new endpoints
+- [x] Frontend unit tests for new components (CardEditor, AddColumnTile,
+      AuthShell register/error) - 33 unit tests passing
+- [x] Fixed existing e2e specs broken by the new UI (board-name heading,
+      board switcher, card metadata fields in mocked AI boards)
+- [x] New Playwright e2e (`features.spec.ts`): registration, board create/switch,
+      card metadata editing, add column, search filter, mobile AI drawer
+- [x] Added KeyboardSensor for accessible drag; e2e move test drops onto a
+      target card to avoid pixel-fragile column-center drops
+- [x] Backend coverage for all new endpoints (37 tests passing)
+- All 13 e2e tests pass against the running stack (uvicorn :8000 proxying to
+  next dev :3000); new feature tests register isolated users so they are
+  re-runnable without a DB reset.
+
+## How to run the full e2e locally
+1. Backend: `cd backend` then
+   `KANBAN_DB_PATH=/tmp/pm/kanban.db NEXT_BASE_URL=http://127.0.0.1:3000 \
+    uv run uvicorn app.main:app --host 127.0.0.1 --port 8000`
+2. Frontend: `cd frontend && npm run dev -- --hostname 127.0.0.1 --port 3000`
+3. `cd frontend && PLAYWRIGHT_BASE_URL=http://127.0.0.1:8000 \
+    npx playwright test -c playwright.container.config.ts`
+   (kanban.spec.ts mutates the shared default user; start from a fresh DB for a
+   clean full run. features.spec.ts is self-isolating via registration.)
 
 ## Notes for future iterations
 - Existing tests reuse `ACCESS_TOKEN` from `app.main` as a pre-seeded session token

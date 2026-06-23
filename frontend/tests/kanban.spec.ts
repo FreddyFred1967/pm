@@ -3,14 +3,14 @@ import { expect, test } from "@playwright/test";
 const login = async (page: import("@playwright/test").Page) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Kanban Studio Login" })).toBeVisible();
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.getByRole("button", { name: /^sign in$/i }).click();
   await expect(page.getByRole("button", { name: /log out/i })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /^Kanban Studio$/ })).toBeVisible();
+  // The board switcher only renders once the board has loaded.
+  await expect(page.getByLabel("Select board")).toBeVisible();
 };
 
 test("loads the kanban board", async ({ page }) => {
   await login(page);
-  await expect(page.getByRole("heading", { name: "Kanban Studio" })).toBeVisible();
   await expect(page.locator('[data-testid^="column-"]')).toHaveCount(5);
   await expect(page.getByText("Align roadmap themes")).toBeVisible();
 });
@@ -26,36 +26,50 @@ test("card changes persist across page reload", async ({ page }) => {
   await expect(firstColumn.getByText(cardTitle)).toBeVisible();
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Kanban Studio" })).toBeVisible();
+  await expect(page.getByLabel("Select board")).toBeVisible();
   const firstColumnAfterReload = page.locator('[data-testid^="column-"]').first();
   await expect(firstColumnAfterReload.getByText(cardTitle)).toBeVisible();
 });
 
 test("moves a card between columns", async ({ page }) => {
   await login(page);
-  const card = page.getByTestId("card-card-1");
-  const targetColumn = page
+
+  const backlog = page
     .locator('[data-testid^="column-"]')
-    .filter({ has: page.locator('input[aria-label="Column title"][value="Review"]') })
+    .filter({ has: page.locator('input[aria-label="Column title"][value="Backlog"]') })
     .first();
+  const inProgress = page
+    .locator('[data-testid^="column-"]')
+    .filter({
+      has: page.locator('input[aria-label="Column title"][value="In Progress"]'),
+    })
+    .first();
+
+  await expect(backlog.getByTestId("card-card-1")).toBeVisible();
+
+  // Drop the card directly onto an existing card in the target column so the
+  // drop target is unambiguous (avoids pixel-fragile column-center drops).
+  const card = page.getByTestId("card-card-1");
+  const target = inProgress.getByText("Refine status language");
   const cardBox = await card.boundingBox();
-  const columnBox = await targetColumn.boundingBox();
-  if (!cardBox || !columnBox) {
+  const targetBox = await target.boundingBox();
+  if (!cardBox || !targetBox) {
     throw new Error("Unable to resolve drag coordinates.");
   }
 
-  await page.mouse.move(
-    cardBox.x + cardBox.width / 2,
-    cardBox.y + cardBox.height / 2
-  );
+  await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
   await page.mouse.down();
+  // An intermediate move starts the drag, then settle over the target card.
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y, { steps: 8 });
   await page.mouse.move(
-    columnBox.x + columnBox.width / 2,
-    columnBox.y + 120,
-    { steps: 12 }
+    targetBox.x + targetBox.width / 2,
+    targetBox.y + targetBox.height / 2,
+    { steps: 8 }
   );
   await page.mouse.up();
-  await expect(targetColumn.getByTestId("card-card-1")).toBeVisible();
+
+  await expect(inProgress.getByTestId("card-card-1")).toBeVisible();
+  await expect(backlog.getByTestId("card-card-1")).toHaveCount(0);
 });
 
 test("unauthenticated users see login first", async ({ page }) => {
@@ -81,7 +95,15 @@ test("ai sidebar shows chat flow", async ({ page }) => {
         { id: "col-5", title: "Done", cardIds: [] },
       ],
       cards: {
-        "card-1": { id: "card-1", title: "Seed Task", details: "Seed details" },
+        "card-1": {
+          id: "card-1",
+          title: "Seed Task",
+          details: "Seed details",
+          priority: "medium",
+          dueDate: "",
+          assignee: "",
+          labels: [],
+        },
       },
     };
     await route.fulfill({
@@ -116,11 +138,23 @@ test("ai operation updates board without reload", async ({ page }) => {
         { id: "col-5", title: "Done", cardIds: [] },
       ],
       cards: {
-        "card-1": { id: "card-1", title: "Seed Task", details: "Seed details" },
+        "card-1": {
+          id: "card-1",
+          title: "Seed Task",
+          details: "Seed details",
+          priority: "medium",
+          dueDate: "",
+          assignee: "",
+          labels: [],
+        },
         "card-9999": {
           id: "card-9999",
           title: "AI Generated E2E Task",
           details: "Created in mocked AI response",
+          priority: "medium",
+          dueDate: "",
+          assignee: "",
+          labels: [],
         },
       },
     };
