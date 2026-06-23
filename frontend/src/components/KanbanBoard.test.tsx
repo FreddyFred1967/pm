@@ -192,6 +192,23 @@ describe("KanbanBoard", () => {
     );
   });
 
+  it("toggles the mobile AI assistant drawer", async () => {
+    render(<KanbanBoard accessToken="token123" />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /open ai assistant/i })
+    );
+    const drawer = await screen.findByRole("dialog", { name: /ai assistant/i });
+    expect(drawer).toBeInTheDocument();
+
+    await userEvent.click(
+      within(drawer).getByRole("button", { name: /close ai assistant/i })
+    );
+    expect(
+      screen.queryByRole("dialog", { name: /ai assistant/i })
+    ).not.toBeInTheDocument();
+  });
+
   it("shows AI loading and success messages", async () => {
     let resolvePrompt: ((value: boardApi.AIBoardOpsResult) => void) | undefined;
     const controlledPromise = new Promise<boardApi.AIBoardOpsResult>((resolve) => {

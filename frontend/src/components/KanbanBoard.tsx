@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   useSensor,
   useSensors,
   closestCorners,
@@ -34,6 +35,7 @@ import { AISidebar } from "@/components/AISidebar";
 import { BoardSwitcher } from "@/components/BoardSwitcher";
 import { CardEditor } from "@/components/CardEditor";
 import { AddColumnTile } from "@/components/AddColumnTile";
+import { CloseIcon, SparkleIcon } from "@/components/icons";
 
 type KanbanBoardProps = {
   accessToken: string;
@@ -73,13 +75,20 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isAIPanelOpen, setIsAIPanelOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatError, setChatError] = useState("");
   const [isSubmittingAI, setIsSubmittingAI] = useState(false);
 
+  // Separate sensors per input type: the mouse drags after a small movement,
+  // while touch requires a short press-and-hold so vertical/horizontal scroll
+  // gestures on phones are not hijacked by the drag.
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(MouseSensor, {
       activationConstraint: { distance: 6 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 200, tolerance: 8 },
     })
   );
 
@@ -497,7 +506,7 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
               ) : null}
             </DragOverlay>
           </DndContext>
-          <div className="w-full shrink-0 lg:sticky lg:top-6 lg:w-[340px]">
+          <div className="hidden w-full shrink-0 lg:sticky lg:top-6 lg:block lg:w-[340px]">
             <AISidebar
               messages={chatMessages}
               isSubmitting={isSubmittingAI}
@@ -507,6 +516,53 @@ export const KanbanBoard = ({ accessToken }: KanbanBoardProps) => {
           </div>
         </section>
       </main>
+
+      {/* Small-screen AI assistant: a floating button opens a bottom-sheet
+          drawer so the assistant does not push the board off-screen. */}
+      <button
+        type="button"
+        onClick={() => setIsAIPanelOpen(true)}
+        aria-label="Open AI assistant"
+        className="fixed bottom-5 right-5 z-40 flex items-center gap-2 rounded-full bg-[var(--secondary-purple)] px-4 py-3 text-sm font-semibold text-white shadow-[var(--shadow)] lg:hidden"
+      >
+        <SparkleIcon width={18} height={18} />
+        AI
+      </button>
+
+      {isAIPanelOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/40 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AI assistant"
+          onClick={() => setIsAIPanelOpen(false)}
+        >
+          <div
+            className="max-h-[88vh] overflow-y-auto rounded-t-3xl bg-[var(--surface)] p-4"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <p className="font-display text-base font-semibold text-[var(--navy-dark)]">
+                AI Assistant
+              </p>
+              <button
+                type="button"
+                onClick={() => setIsAIPanelOpen(false)}
+                aria-label="Close AI assistant"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--gray-text)] hover:bg-white"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <AISidebar
+              messages={chatMessages}
+              isSubmitting={isSubmittingAI}
+              error={chatError}
+              onSubmit={handleAISubmit}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {editingCard ? (
         <CardEditor

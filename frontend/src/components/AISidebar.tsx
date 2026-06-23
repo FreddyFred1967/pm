@@ -57,7 +57,7 @@ export const AISidebar = ({
         </span>
       </div>
 
-      <div className="mt-4 h-[380px] overflow-y-auto rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-3">
+      <div className="mt-4 h-[clamp(200px,38vh,380px)] overflow-y-auto rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-3">
         {messages.length === 0 ? (
           <p className="text-sm text-[var(--gray-text)]">
             Ask for changes like: move a card to Review, create a backlog task, or rename a column.

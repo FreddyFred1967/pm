@@ -37,9 +37,14 @@ boards per user, richer card features, and strong test coverage.
 
 ### Phase 4 - Responsive design (down to smartphone)
 - [x] Mobile-first board layout (snap-scroll 80vw columns, stacked header)
-- [x] AI sidebar stacks below board on small screens (lg breakpoint)
-- [ ] Collapsible AI sidebar / nav drawer on small screens (further polish)
-- [ ] Touch-friendly drag-and-drop tuning (verify on device/emulator)
+- [x] AI sidebar: sticky side panel on desktop, floating-button bottom-sheet
+      drawer on small screens (no longer pushes the board off-screen)
+- [x] Touch-friendly drag-and-drop: split MouseSensor (6px distance) and
+      TouchSensor (200ms press-and-hold + 8px tolerance) so phone scroll
+      gestures are not hijacked by drag
+- [x] Responsive AI message-area height (clamp 200px..38vh..380px)
+- Remaining device verification (real emulator/Playwright mobile viewport)
+  rolls into Phase 6 e2e.
 
 ### Phase 5 - Richer PM features
 - [x] Card fields: due date, priority, labels, assignee (backend + migration)
