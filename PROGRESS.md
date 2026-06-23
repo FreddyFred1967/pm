@@ -21,10 +21,13 @@ boards per user, richer card features, and strong test coverage.
 - [x] Backend tests for user management
 
 ### Phase 2 - Multiple boards per user
-- [ ] Store: list/create/rename/delete boards (cannot delete last board)
-- [ ] API: `/api/boards` CRUD, board-scoped card/column ops via board id
-- [ ] Keep `/api/board` working (default = first board) for backward compat
-- [ ] Backend tests for multi-board
+- [x] Store: list/create/rename/delete boards (cannot delete last board)
+- [x] API: `/api/boards` CRUD, board-scoped card/column ops via `board_id`
+- [x] Keep `/api/board` working (default = first board) for backward compat
+- [x] Backend tests for multi-board (`test_boards_api.py`)
+- Board state now includes `id` (`board-N`) and `name`; mutations accept an
+  optional `board_id`. AI chat history is still keyed per-user only (could be
+  per-board later).
 
 ### Phase 3 - Frontend auth + board switching
 - [ ] Registration UI in AuthShell

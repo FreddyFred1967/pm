@@ -106,12 +106,86 @@ class KanbanStore:
         ).fetchone()
         return row is not None
 
-    def get_board(self, username: str) -> dict:
-        board_id = self._get_board_id_for_user(username)
+    def get_board(self, username: str, board_ref: str | None = None) -> dict:
+        board_id = self._resolve_board_id(username, board_ref)
         return self._build_board_state(board_id)
 
-    def rename_column(self, username: str, column_ref: str, title: str) -> dict:
-        board_id = self._get_board_id_for_user(username)
+    def list_boards(self, username: str) -> list[dict]:
+        user_id = self._get_user_id(username)
+        rows = self.conn.execute(
+            "SELECT id, groupname FROM boards WHERE user_id = ? ORDER BY id",
+            (user_id,),
+        ).fetchall()
+        return [
+            {"id": f"board-{int(row['id'])}", "name": row["groupname"]} for row in rows
+        ]
+
+    def create_board(self, username: str, name: str) -> dict:
+        user_id = self._get_user_id(username)
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Board name is required")
+
+        with self.conn:
+            existing = self.conn.execute(
+                "SELECT 1 FROM boards WHERE user_id = ? AND groupname = ?",
+                (user_id, clean_name),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("A board with that name already exists")
+
+            cursor = self.conn.execute(
+                f"""
+                INSERT INTO boards (user_id, groupname, created_at, updated_at)
+                VALUES (?, ?, {_now_sql()}, {_now_sql()})
+                """,
+                (user_id, clean_name),
+            )
+            board_id = int(cursor.lastrowid)
+            self._ensure_default_columns(board_id)
+            self._ensure_initial_snapshot(board_id)
+
+        return {"id": f"board-{board_id}", "name": clean_name}
+
+    def rename_board(self, username: str, board_ref: str, name: str) -> dict:
+        user_id = self._get_user_id(username)
+        board_id = self._resolve_board_id(username, board_ref)
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Board name is required")
+
+        with self.conn:
+            conflict = self.conn.execute(
+                "SELECT 1 FROM boards WHERE user_id = ? AND groupname = ? AND id != ?",
+                (user_id, clean_name, board_id),
+            ).fetchone()
+            if conflict is not None:
+                raise ValueError("A board with that name already exists")
+            self.conn.execute(
+                f"UPDATE boards SET groupname = ?, updated_at = {_now_sql()} WHERE id = ?",
+                (clean_name, board_id),
+            )
+
+        return {"id": f"board-{board_id}", "name": clean_name}
+
+    def delete_board(self, username: str, board_ref: str) -> list[dict]:
+        user_id = self._get_user_id(username)
+        board_id = self._resolve_board_id(username, board_ref)
+
+        with self.conn:
+            count_row = self.conn.execute(
+                "SELECT COUNT(1) AS c FROM boards WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if int(count_row["c"]) <= 1:
+                raise ValueError("Cannot delete the only board")
+            self.conn.execute("DELETE FROM boards WHERE id = ?", (board_id,))
+
+        return self.list_boards(username)
+
+    def rename_column(
+        self, username: str, column_ref: str, title: str, board_ref: str | None = None
+    ) -> dict:
+        board_id = self._resolve_board_id(username, board_ref)
         column_id = self._parse_ref(column_ref, "col")
 
         with self.conn:
@@ -130,9 +204,14 @@ class KanbanStore:
         return self._build_board_state(board_id)
 
     def create_card(
-        self, username: str, column_ref: str, title: str, details: str
+        self,
+        username: str,
+        column_ref: str,
+        title: str,
+        details: str,
+        board_ref: str | None = None,
     ) -> dict:
-        board_id = self._get_board_id_for_user(username)
+        board_id = self._resolve_board_id(username, board_ref)
         column_id = self._parse_ref(column_ref, "col")
 
         with self.conn:
@@ -158,9 +237,14 @@ class KanbanStore:
         return self._build_board_state(board_id)
 
     def update_card(
-        self, username: str, card_ref: str, title: str | None, details: str | None
+        self,
+        username: str,
+        card_ref: str,
+        title: str | None,
+        details: str | None,
+        board_ref: str | None = None,
     ) -> dict:
-        board_id = self._get_board_id_for_user(username)
+        board_id = self._resolve_board_id(username, board_ref)
         card_id = self._parse_ref(card_ref, "card")
 
         row = self.conn.execute(
@@ -186,8 +270,10 @@ class KanbanStore:
 
         return self._build_board_state(board_id)
 
-    def delete_card(self, username: str, card_ref: str) -> dict:
-        board_id = self._get_board_id_for_user(username)
+    def delete_card(
+        self, username: str, card_ref: str, board_ref: str | None = None
+    ) -> dict:
+        board_id = self._resolve_board_id(username, board_ref)
         card_id = self._parse_ref(card_ref, "card")
 
         row = self.conn.execute(
@@ -223,8 +309,9 @@ class KanbanStore:
         card_ref: str,
         target_column_ref: str,
         target_index: int | None,
+        board_ref: str | None = None,
     ) -> dict:
-        board_id = self._get_board_id_for_user(username)
+        board_id = self._resolve_board_id(username, board_ref)
         card_id = self._parse_ref(card_ref, "card")
         target_column_id = self._parse_ref(target_column_ref, "col")
 
@@ -311,8 +398,10 @@ class KanbanStore:
 
         return self._build_board_state(board_id)
 
-    def apply_ai_operations(self, username: str, operations: list[object]) -> dict:
-        board_id = self._get_board_id_for_user(username)
+    def apply_ai_operations(
+        self, username: str, operations: list[object], board_ref: str | None = None
+    ) -> dict:
+        board_id = self._resolve_board_id(username, board_ref)
 
         with self.conn:
             for operation in operations:
@@ -763,6 +852,10 @@ class KanbanStore:
         )
 
     def _build_board_state(self, board_id: int) -> dict:
+        board_row = self.conn.execute(
+            "SELECT id, groupname FROM boards WHERE id = ?", (board_id,)
+        ).fetchone()
+
         columns_rows = self.conn.execute(
             """
             SELECT id, title
@@ -808,7 +901,12 @@ class KanbanStore:
                 }
             )
 
-        return {"columns": columns, "cards": cards}
+        return {
+            "id": f"board-{board_id}",
+            "name": board_row["groupname"] if board_row is not None else "",
+            "columns": columns,
+            "cards": cards,
+        }
 
     def _get_board_id_for_user(self, username: str) -> int:
         row = self.conn.execute(
@@ -825,6 +923,22 @@ class KanbanStore:
         if row is None:
             raise ValueError("Board not found")
         return int(row["id"])
+
+    def _resolve_board_id(self, username: str, board_ref: str | None) -> int:
+        # No reference means operate on the user's first board (single-board
+        # callers and backward compatibility).
+        if board_ref is None:
+            return self._get_board_id_for_user(username)
+
+        board_id = self._parse_ref(board_ref, "board")
+        user_id = self._get_user_id(username)
+        row = self.conn.execute(
+            "SELECT id FROM boards WHERE id = ? AND user_id = ?",
+            (board_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Board not found")
+        return board_id
 
     def _parse_ref(self, value: str, prefix: str) -> int:
         token = f"{prefix}-"

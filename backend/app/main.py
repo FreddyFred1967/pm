@@ -90,28 +90,33 @@ class RegisterRequest(BaseModel):
 class RenameColumnRequest(BaseModel):
     column_id: str
     title: str
+    board_id: str | None = None
 
 
 class CreateCardRequest(BaseModel):
     column_id: str
     title: str
     details: str = ""
+    board_id: str | None = None
 
 
 class UpdateCardRequest(BaseModel):
     card_id: str
     title: str | None = None
     details: str | None = None
+    board_id: str | None = None
 
 
 class DeleteCardRequest(BaseModel):
     card_id: str
+    board_id: str | None = None
 
 
 class MoveCardRequest(BaseModel):
     card_id: str
     target_column_id: str
     target_index: int | None = None
+    board_id: str | None = None
 
 
 class AIPromptRequest(BaseModel):
@@ -120,6 +125,20 @@ class AIPromptRequest(BaseModel):
 
 class AIBoardOperationsRequest(BaseModel):
     message: str
+    board_id: str | None = None
+
+
+class CreateBoardRequest(BaseModel):
+    name: str
+
+
+class RenameBoardRequest(BaseModel):
+    board_id: str
+    name: str
+
+
+class DeleteBoardRequest(BaseModel):
+    board_id: str
 
 
 def _authenticate(authorization: str | None) -> str:
@@ -213,10 +232,58 @@ async def session(authorization: str | None = Header(default=None)) -> dict[str,
     return {"status": "authenticated", "username": username}
 
 
-@app.get("/api/board")
-async def get_board(authorization: str | None = Header(default=None)) -> dict:
+@app.get("/api/boards")
+async def list_boards(authorization: str | None = Header(default=None)) -> dict:
     username = _authenticate(authorization)
-    return store.get_board(username)
+    return {"boards": store.list_boards(username)}
+
+
+@app.post("/api/boards", status_code=status.HTTP_201_CREATED)
+async def create_board(
+    payload: CreateBoardRequest,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    username = _authenticate(authorization)
+    try:
+        return store.create_board(username, payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/boards/rename")
+async def rename_board(
+    payload: RenameBoardRequest,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    username = _authenticate(authorization)
+    try:
+        return store.rename_board(username, payload.board_id, payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/boards")
+async def delete_board(
+    payload: DeleteBoardRequest,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    username = _authenticate(authorization)
+    try:
+        return {"boards": store.delete_board(username, payload.board_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/board")
+async def get_board(
+    board_id: str | None = None,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    username = _authenticate(authorization)
+    try:
+        return store.get_board(username, board_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.patch("/api/board/columns/rename")
@@ -228,7 +295,9 @@ async def rename_column(
     if not payload.title.strip():
         raise HTTPException(status_code=400, detail="Column title is required")
     try:
-        return store.rename_column(username, payload.column_id, payload.title.strip())
+        return store.rename_column(
+            username, payload.column_id, payload.title.strip(), payload.board_id
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -247,6 +316,7 @@ async def create_card(
             payload.column_id,
             payload.title.strip(),
             payload.details.strip(),
+            payload.board_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -266,6 +336,7 @@ async def update_card(
             payload.card_id,
             payload.title.strip() if payload.title is not None else None,
             payload.details.strip() if payload.details is not None else None,
+            payload.board_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -278,7 +349,7 @@ async def delete_card(
 ) -> dict:
     username = _authenticate(authorization)
     try:
-        return store.delete_card(username, payload.card_id)
+        return store.delete_card(username, payload.card_id, payload.board_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -297,6 +368,7 @@ async def move_card(
             payload.card_id,
             payload.target_column_id,
             payload.target_index,
+            payload.board_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -376,7 +448,10 @@ async def ai_board_ops(
     if not user_message:
         raise HTTPException(status_code=400, detail="Message is required")
 
-    board = store.get_board(username)
+    try:
+        board = store.get_board(username, payload.board_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     session_history = _get_chat_history(username)
     ai_messages = _compose_ai_board_messages(board, user_message, session_history)
 
@@ -406,7 +481,9 @@ async def ai_board_ops(
         ) from exc
 
     try:
-        updated_board = store.apply_ai_operations(username, structured.operations)
+        updated_board = store.apply_ai_operations(
+            username, structured.operations, payload.board_id
+        )
     except ValueError as exc:
         logger.warning("AI operations rejected: %s", str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
